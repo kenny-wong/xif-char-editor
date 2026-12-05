@@ -115,3 +115,25 @@ button.on { border-color: var(--accent); color: var(--accent); }
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 22px; margin: 6px 0 12px; }
 #panel code { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 12px; word-break: break-all; }
 .steps li { margin: 6px 0; line-height: 1.5; }
+
+/* language switch in the header */
+.langpick { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.langpick button { border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 4px 10px; font-size: 12px; white-space: nowrap; }
+.langpick button + button { border-left: 1px solid var(--line); }
+.langpick button:hover:not(:disabled) { color: var(--text); }
+.langpick button[aria-pressed="true"] { background: var(--panel2); color: var(--accent); font-weight: 600; }
+.pill.note { color: var(--muted); border-style: dashed; }
+
+/* Japanese: a font with Japanese glyphs after the usual ones, and labels that wrap or stay whole where it reads better */
+html:lang(ja), .langpick [lang="ja"] { font-family: "Segoe UI", system-ui, "Yu Gothic UI", "Meiryo UI", "Meiryo", sans-serif; }
+html:lang(ja) p, html:lang(ja) li { line-height: 1.6; }
+html:lang(ja) h3, html:lang(ja) th { letter-spacing: 0; }
+html:lang(ja) nav button { line-height: 1.35; }
+html:lang(ja) .row button, html:lang(ja) td button, html:lang(ja) .item button, html:lang(ja) .actions button,
+html:lang(ja) .pill button, html:lang(ja) .banner button, html:lang(ja) .tag { white-space: nowrap; }
+html:lang(ja) .preview .auto::before { content: "自動 · "; }
+html:lang(ja) .face.current span::after { content: " 現在"; }
+
+/* a quest's summary from the game client (Japanese): one muted line, the whole text on hover */
+.list .item .grow.clip { min-width: 0; }
+.list .item .info { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

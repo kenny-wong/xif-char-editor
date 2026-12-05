@@ -6,6 +6,8 @@ fame table come from server/settings and server/scripts, so the editor follows t
 import os
 import re
 
+from . import i18n
+
 # ----- jobs -----
 JOBS = ("WAR", "MNK", "WHM", "BLM", "RDM", "THF", "PLD", "DRK", "BST", "BRD", "RNG", "SAM", "NIN", "DRG", "SMN",
         "BLU", "COR", "PUP", "DNC", "SCH", "GEO", "RUN")
@@ -199,6 +201,95 @@ POINTS_MAX = 9_999_999
 NAME_RE = re.compile(r"^[A-Z][a-z]{2,14}$")
 
 
+# ----------------------------------------------------------------- names, in the editor's language (i18n)
+# The English names stay as they are; in Japanese each helper gives the game's own name (from the player's client
+# through i18n.name, or the fixed lists in i18n).
+def job_name(job):
+    return i18n.job_name(job, JOB_NAMES[job - 1]) if 1 <= job <= len(JOBS) else str(job)
+
+
+def job_short(job):
+    """WAR / 戦."""
+    return i18n.job_short(job, JOBS[job - 1]) if 1 <= job <= len(JOBS) else "-"
+
+
+def container_name(loc):
+    en = CONTAINERS[loc][0] if loc in CONTAINERS else "bag"
+    return i18n.L(en, i18n.CONTAINERS_JA.get(loc, en))
+
+
+def nation_name(nation):
+    if not 0 <= nation < len(NATIONS):
+        return i18n.L("no nation", "所属国なし")
+    return i18n.L(NATIONS[nation], i18n.NATIONS_JA[nation])
+
+
+def quest_log_name(log):
+    if not 0 <= log < QUEST_LOGS:
+        return str(log)
+    return i18n.L(QUEST_LOG_NAMES[log], i18n.QUEST_LOGS_JA[log])
+
+
+def craft_name(sid):
+    en = dict(CRAFTS).get(sid, str(sid))
+    return i18n.L(en, i18n.CRAFTS_JA.get(sid, en))
+
+
+def skill_name(key):
+    en = next((n for _i, k, n in SKILLS if k == key), pretty(key))
+    return i18n.L(en, i18n.SKILLS_JA.get(key, en))
+
+
+def point_name(column):
+    en = next((p[1] for p in POINTS if p[0] == column), column)
+    return i18n.L(en, i18n.POINTS_JA.get(column, en))
+
+
+def point_group(group):
+    return i18n.L(group, i18n.POINT_GROUPS_JA.get(group, group))
+
+
+def fame_area_name(key):
+    en = next((n for k, n, _c in FAME_AREAS if k == key), key)
+    return i18n.L(en, i18n.FAME_AREAS_JA.get(key, en))
+
+
+def race_label(race):
+    r = RACES.get(race)
+    return i18n.race(*r) if r else str(race)
+
+
+def size_name(size):
+    return i18n.L(SIZES[size], i18n.SIZES_JA[size]) if 0 <= size < len(SIZES) else str(size)
+
+
+def locker_access_name(access):
+    en = LOCKER_ACCESS.get(access, str(access))
+    return i18n.L(en, i18n.LOCKER_ACCESS_JA.get(access, en))
+
+
+def region_name(region):
+    """An outpost region by its number (OUTPOST_REGIONS)."""
+    return i18n.place(dict(OUTPOST_REGIONS).get(region, str(region)))
+
+
+def portal_name(portal):
+    return i18n.place(dict(RUNIC_PORTALS).get(portal, str(portal)))
+
+
+def craft_rank_label(rank):
+    return i18n.craft_rank(rank, craft_rank_name(rank))
+
+
+def item_name(item_id, en):
+    """An item by its id: en (the world's own name, made readable) or the client's Japanese name."""
+    return i18n.name("items", int(item_id), en)
+
+
+def spell_name(spell_id, en):
+    return i18n.name("spells", int(spell_id), en)
+
+
 def merit_name(key):
     """A merit's name as the game shows it: Max HP, STR, ..."""
     upper = {"hp", "mp", "str", "dex", "vit", "agi", "int", "mnd", "chr", "tp"}
@@ -319,8 +410,13 @@ class Rules:
         kit = os.path.dirname(os.path.normpath(server_dir))
         zone_ids = G.zones(scripts)
         self.ws_quests = [w for w in G.weapon_skill_quests(scripts, self.quest_ids) if self.quest_log_in_era(w[2][0])]
-        self.home_points = [(i, n) for i, n, era in G.home_points(scripts, zone_ids) if self.eras.get(era, False)]
-        self.survival_guides = [(s, b, n) for s, b, n, era in G.survival_guides(scripts, zone_ids) if self.eras.get(era, False)]
+        self.ws_ids = G.weapon_skills(scripts)
+        hps = [hp for hp in G.home_points(scripts, zone_ids) if self.eras.get(hp[2], False)]
+        self.home_points = [(i, n) for i, n, _era, _zone in hps]
+        self.home_point_zones = {i: zone for i, _n, _era, zone in hps}
+        sgs = [sg for sg in G.survival_guides(scripts, zone_ids) if self.eras.get(sg[3], False)]
+        self.survival_guides = [(s, b, n) for s, b, n, _era, _zone in sgs]
+        self.survival_guide_zones = {(s, b): zone for s, b, _n, _era, zone in sgs}
         self.attachments = {i: n for i, (n, later) in G.attachments(kit).items() if not later or self.eras.get("SOA")}
         self.missions = {log: rows for log, rows in G.missions(scripts).items() if self.eras.get(G.MISSION_LOGS[log][2], False)}
         self.mission_logs = {log: G.MISSION_LOGS[log][1] for log in self.missions}
@@ -392,6 +488,62 @@ class Rules:
             if len(pts) >= 9:
                 return tuple(pts[:9])
         return DEFAULT_FAME_POINTS
+
+    # -- names, in the editor's language --
+    def quest_name(self, log, qid):
+        """A quest's name: the server's enum made readable, or the game's Japanese name."""
+        en = next((pretty(n) for i, n, _impl in self.quests.get(log, []) if i == qid), f"quest {log}/{qid}")
+        return i18n.name("quests", qid, en, sub=log)
+
+    def key_item_name(self, kid):
+        return i18n.name("key_items", kid, pretty(self.key_item_names.get(kid, str(kid))))
+
+    def title_name(self, tid):
+        return i18n.name("titles", tid, pretty(self.title_names.get(tid, str(tid))))
+
+    def ws_name(self, enum_name):
+        """A weapon skill by its enum name (STEEL_CYCLONE)."""
+        return i18n.name("actions", self.ws_ids.get(enum_name, -1), pretty(enum_name))
+
+    def home_point_name(self, index):
+        """'Southern San d'Oria #1' / '南サンドリア #1'."""
+        en = dict(self.home_points).get(index, str(index))
+        zone = self.home_point_zones.get(index)
+        if not i18n.is_ja() or zone is None:
+            return en
+        place = i18n.name("zones", zone, None)
+        return f"{place} #{en.rsplit('#', 1)[1]}" if place and "#" in en else (place or en)
+
+    def survival_guide_name(self, guide_set, bit):
+        en = next((n for s, b, n in self.survival_guides if (s, b) == (guide_set, bit)), f"{guide_set}:{bit}")
+        zone = self.survival_guide_zones.get((guide_set, bit))
+        return i18n.name("zones", zone, en) if zone is not None else en
+
+    def mission_log_name(self, log):
+        en = self.mission_logs.get(log, str(log))
+        return i18n.L(en, i18n.MISSION_LOGS_JA.get(log, en))
+
+    def mission_name(self, log, mission):
+        """mission: one of self.missions[log] (its English name comes from the script's file name)."""
+        return i18n.name("missions", mission["id"], mission["name"], sub=log)
+
+    def attachment_name(self, item_id):
+        return item_name(item_id, pretty(self.attachments.get(item_id, str(item_id))))
+
+    @staticmethod
+    def merit_label(merit):
+        """A merit (one of a category's "merits") by its id: Max HP / 最大HP."""
+        return i18n.name("merits", merit["id"], merit_name(merit["key"]))
+
+    @staticmethod
+    def merit_category_label(category):
+        """HP/MP, ステータス... from the client (entry id // 32); a job's groups as "戦士 I" / "戦士 II"."""
+        if category["job"]:
+            return f"{job_name(category['job'])} {'I' if category['key'].endswith('_1') else 'II'}"
+        return i18n.name("merits", category["id"] // 32, merit_category_name(category))
+
+    def ki_category_name(self, en):
+        return i18n.L(en, i18n.KI_CATEGORIES_JA.get(en, en))
 
     # -- questions --
     def job_in_era(self, job):

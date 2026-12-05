@@ -4,12 +4,83 @@
 
 const TOKEN = window.EDITOR_TOKEN;
 const S = { status: null, chars: [], catalog: null, state: null, charid: null, queue: [], bypass: [], tab: "identity",
-            plan: null, ui: {} };
+            plan: null, ui: {}, lang: null };
 
 // ---------------------------------------------------------------- helpers
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (n) => Number(n).toLocaleString();
+// the page's two languages: both texts are written at the call site, the server's language picks one
+const L = (en, ja) => (S.lang === "ja" ? ja : en);
+// a job id used in requests ("PLD") shown the way the page's language writes it ("PLD" / "ナ"), and its full name
+const jobShort = (abbr) => S.catalog?.jobs.find((j) => j.abbr === abbr)?.short || abbr;
+const jobName = (abbr) => S.catalog?.jobs.find((j) => j.abbr === abbr)?.name || abbr;
+const questStatus = (v) => ({ none: L("not started", "未受注"), active: L("in progress", "進行中"), done: L("complete", "完了") }[v]);
+const PEND = () => `<span class="tag pend">${L("pending", "予定")}</span>`;
+const QUEUED = () => L("Queued ✓", "予定に追加済み ✓");
+
+// The static texts of index.html carry their Japanese in data-ja; the English is kept in data-en on the first swap.
+let langShown = "en";
+function applyLang() {
+  document.documentElement.lang = S.lang;
+  const pick = $("#langPick");
+  if (pick) {
+    pick.setAttribute("aria-label", L("Language", "言語"));
+    pick.querySelectorAll("[data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === S.lang)));
+  }
+  if (langShown === S.lang) return;
+  langShown = S.lang;
+  document.querySelectorAll("[data-ja]").forEach((el) => {
+    if (el.dataset.en == null) el.dataset.en = el.textContent;
+    el.textContent = S.lang === "ja" ? el.dataset.ja : el.dataset.en;
+  });
+}
+// After a language change everything that carries names is read again and drawn again (the preview too: the server
+// writes its lines in the current language).
+async function reloadLang() {
+  S.ui.ibData = null; S.ui.kCat = ""; S.ui.ingame = null; S.plan = null;
+  banner("");
+  await boot();
+  await relabelQueue();
+  drawUpdate();
+}
+// Queued items keep the name they were added under: give them their name in the new language.
+async function relabelQueue() {
+  if (!S.state || !S.queue.length) return;
+  const ids = [...new Set(S.queue.filter((r) => ["add_item", "delivery_send"].includes(r.op) && r.label && r.item !== "gil").map((r) => r.item))];
+  let names = {};
+  if (ids.length) { try { names = await api(`/api/items/names?ids=${ids.join(",")}`); } catch { names = {}; } }
+  const gil = (n) => L(`${num(n)} gil`, `${num(n)}ギル`);
+  S.queue = S.queue.map((r) => {
+    if (!r.label) return r;
+    if ((r.op === "add_item" || r.op === "delivery_send") && names[r.item]) return { ...r, label: names[r.item] };
+    if (r.op === "remove_item") {
+      const it = S.state.bags.find((b) => b.id === r.container)?.items.find((x) => x.slot === r.slot);
+      return it ? { ...r, label: it.name } : r;
+    }
+    if (r.op === "delivery_remove" || r.op === "delivery_collect") {
+      const d = S.state.delivery.find((x) => x.box === 1 && x.slot === r.slot);
+      return d ? { ...r, label: d.item === 65535 ? gil(d.qty) : `${d.name}${d.qty > 1 ? ` × ${d.qty}` : ""}` } : r;
+    }
+    return r;
+  });
+  saveQueue();
+  drawQueue();
+  render();
+}
+async function setLang(lang) {
+  if (lang === S.lang) return;
+  S.langSeq = (S.langSeq || 0) + 1;
+  const btns = document.querySelectorAll("#langPick button");
+  btns.forEach((b) => { b.disabled = true; });
+  try {
+    S.status = await api("/api/lang", { lang });
+    S.lang = S.status.lang === "ja" ? "ja" : "en";
+  } catch (e) { banner(esc(e.message), "bad"); return; }
+  finally { btns.forEach((b) => { b.disabled = false; }); }
+  applyLang();
+  await reloadLang();
+}
 
 async function api(path, body) {
   const opts = { headers: { "X-Editor-Token": TOKEN } };
@@ -24,8 +95,8 @@ async function api(path, body) {
   return data;
 }
 
-// In-page yes/no (window.confirm is not shown by every browser view: the Claude app's pane answers it "Cancel")
-function ask(text, okLabel = "OK") {
+// In-page yes/no (window.confirm is not shown by every browser view: some embedded views answer it "Cancel")
+function ask(text, okLabel = L("OK", "OK")) {
   return new Promise((resolve) => {
     const m = $("#modal");
     $("#modalText").textContent = text;
@@ -46,6 +117,7 @@ const BKEY = (id) => `xifedit-bypass-${id}`;
 const options = () => ({ bypass: S.bypass });
 // what the server gets: the queue in its order, without the page's own notes (keys starting with "_")
 const requests = () => S.queue.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith("_"))));
+const reqKey = (r) => JSON.stringify(Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith("_"))));
 function saveQueue() {
   if (!S.charid) return;
   sessionStorage.setItem(QKEY(S.charid), JSON.stringify(S.queue));
@@ -63,63 +135,92 @@ function banner(text, kind = "") {
   b.innerHTML = text;
 }
 
-function jobAbbr(id) { const j = S.catalog?.jobs.find((x) => x.id === id); return j ? j.abbr : (id ? `job ${id}` : "—"); }
+function jobAbbr(id) { const j = S.catalog?.jobs.find((x) => x.id === id); return j ? (j.short || j.abbr) : (id ? L(`job ${id}`, `ジョブ${id}`) : "—"); }
 
 // ---------------------------------------------------------------- queue
 function describe(r) {
   const c = S.catalog;
+  const bag = (id) => c.containers.find((x) => x.id === id)?.name;
+  const from = r.sender || "Moogle";
   switch (r.op) {
-    case "set_level": return `${r.job} → level ${r.level}`;
-    case "unlock_job": return `Unlock ${r.job}`;
-    case "lock_job": return `Lock ${r.job}`;
-    case "set_genkai": return `Level cap → ${r.cap}`;
-    case "subjob": return r.on ? "Unlock support jobs" : "Lock support jobs";
-    case "set_main": return `Main job → ${r.job}`;
-    case "set_sub": return r.job ? `Support job → ${r.job}` : "Remove support job";
+    case "set_level": return L(`${r.job} → level ${r.level}`, `${jobName(r.job)}のレベル → ${r.level}`);
+    case "unlock_job": return L(`Unlock ${r.job}`, `${jobName(r.job)}を取得`);
+    case "lock_job": return L(`Lock ${r.job}`, `${jobName(r.job)}を未取得に戻す`);
+    case "set_genkai": return L(`Level cap → ${r.cap}`, `レベル上限 → ${r.cap}`);
+    case "subjob": return r.on ? L("Unlock support jobs", "サポートジョブを解放") : L("Lock support jobs", "サポートジョブを未解放に戻す");
+    case "set_main": return L(`Main job → ${r.job}`, `メインジョブ → ${jobName(r.job)}`);
+    case "set_sub": return r.job ? L(`Support job → ${r.job}`, `サポートジョブ → ${jobName(r.job)}`) : L("Remove support job", "サポートジョブを外す");
     case "set_quest": { const q = (c.quests[r.log] || []).find((x) => x.id === r.quest);
-      return `Quest “${q ? q.name : r.quest}” → ${{ none: "not started", active: "in progress", done: "complete" }[r.status]}`; }
-    case "learn_spell": return `Learn ${spellName(r.spell)}`;
-    case "forget_spell": return `Forget ${spellName(r.spell)}`;
-    case "learn_all": return `Learn all spells for current levels (${{ all: "every job", main: "main job", main_sub: "main + support" }[r.scope] || r.scope}${r.avatars ? ", with avatars" : ""})`;
-    case "set_gil": return `Gil → ${num(r.amount)}`;
-    case "add_item": return `Give ${r.qty} × ${r.label || r.item} → ${c.containers.find((x) => x.id === r.container)?.name}`;
-    case "remove_item": return `Remove ${r.label || "item"} (${c.containers.find((x) => x.id === r.container)?.name} slot ${r.slot})`;
-    case "delivery_send": return r.item === "gil" ? `Send ${num(r.qty)} gil → delivery box (from ${r.sender || "Moogle"})`
-      : `Send ${r.qty} × ${r.label || r.item} → delivery box (from ${r.sender || "Moogle"})`;
-    case "delivery_remove": return `Remove ${r.label || "item"} from the delivery box (deleted)`;
-    case "delivery_collect": return `Collect ${r.label || "item"} from the delivery box → ${/ gil$/.test(r.label || "") ? "gil" : "Inventory"}`;
-    case "delivery_collect_all": return r.slots ? `Collect ${r.slots.length} selected deliver${r.slots.length > 1 ? "ies" : "y"} → Inventory`
-      : "Collect everything in the delivery box → Inventory";
-    case "delivery_remove_all": return r.slots ? `Remove ${r.slots.length} selected deliver${r.slots.length > 1 ? "ies" : "y"} (deleted)`
-      : "Remove everything from the delivery box (deleted)";
-    case "delivery_renumber": return "Repair the delivery box numbering";
-    case "delivery_collect_gil": return "Collect the gil waiting in the delivery box";
-    case "set_fame": return `${c.fame_areas.find((x) => x.key === r.area)?.name} fame → level ${r.level}`;
-    case "key_item": return `${r.on ? "Give" : "Take"} key item “${kiName(r.ki)}”`;
-    case "title": return r.current ? `Show title “${titleName(r.title)}”` : `Earn title “${titleName(r.title)}”`;
-    case "rename": return `Rename → ${r.name}`;
-    case "set_look": return "Appearance: " + [r.race != null && raceLabel(r.race), r.face != null && "face " + S.catalog.faces[r.face].label,
-      r.size != null && S.catalog.sizes[r.size]].filter(Boolean).join(", ");
-    case "gobbiebag": return r.parts ? `Gobbiebag → Parts I–${ROMAN[r.parts]} done` : "Gobbiebag → no part done";
-    case "mog_locker": return "Mog Locker → " + ({ closed: "never opened", expired: "opened, lease run out" }[r.state]
-      || `leased ${r.days === "max" ? "for good" : `for ${r.days} days`}`) + (r.access != null && r.state !== "closed" ? ` (${c.features.locker_access.find((a) => a.id === r.access)?.name})` : "");
-    case "mog_sack": return r.size ? `Mog Sack → ${r.size} slots` : "Mog Sack → not bought";
-    case "outpost": return `${r.on ? "Open" : "Close"} outpost warp: ${r.region === "all" ? "all" : c.features.outposts.find((o) => o.id === r.region)?.name}`;
-    case "runic_portal": return `${r.on ? "Attune" : "Unattune"} runic portal: ${r.portal === "all" ? "all" : c.features.runic_portals.find((o) => o.id === r.portal)?.name}`;
-    case "set_skill": return `${c.skills.find((x) => x.key === r.skill)?.name || r.skill} skill → ${r.level}`;
-    case "skills_to_cap": return `Every skill to its cap (${{ all: "every unlocked job", main: "main job" }[r.scope] || r.scope})`;
-    case "set_craft": return `${c.crafts.find((x) => x.id === r.craft)?.name || r.craft} → ${r.level} (${craftRank(r.level)})`;
-    case "weaponskill": return `${r.on ? "Learn" : "Forget"} weapon skill ${c.weaponskills.find((w) => w.id === r.ws)?.name || r.ws}`;
-    case "home_point": return `${r.on ? "Register" : "Unregister"} Home Point: ${r.point === "all" ? "all" : c.home_points.find((h) => h.id === r.point)?.name}`;
-    case "survival_guide": return `${r.on ? "Register" : "Unregister"} Survival Guide: ${r.guide === "all" ? "all" : c.survival_guides.find((h) => h.id === r.guide)?.name}`;
-    case "attachment": return `${r.on ? "Unlock" : "Lock"} attachment: ${r.item === "all" ? "all" : c.attachments.find((a) => a.id === r.item)?.name}`;
+      return L(`Quest “${q ? q.name : r.quest}” → ${questStatus(r.status)}`, `クエスト「${q ? q.name : r.quest}」→ ${questStatus(r.status)}`); }
+    case "learn_spell": return L(`Learn ${spellName(r.spell)}`, `「${spellName(r.spell)}」を習得`);
+    case "forget_spell": return L(`Forget ${spellName(r.spell)}`, `「${spellName(r.spell)}」を忘れる`);
+    case "learn_all": return L(
+      `Learn all spells for current levels (${{ all: "every job", main: "main job", main_sub: "main + support" }[r.scope] || r.scope}${r.avatars ? ", with avatars" : ""})`,
+      `今のレベルで覚えられる魔法をすべて習得（${{ all: "全ジョブ", main: "メインジョブ", main_sub: "メイン＋サポート" }[r.scope] || jobName(r.scope)}${r.avatars ? "、召喚獣も" : ""}）`);
+    case "set_gil": return L(`Gil → ${num(r.amount)}`, `ギル → ${num(r.amount)}`);
+    case "add_item": return L(`Give ${r.qty} × ${r.label || r.item} → ${bag(r.container)}`, `「${r.label || r.item}」×${r.qty} → ${bag(r.container)}`);
+    case "remove_item": return L(`Remove ${r.label || "item"} (${bag(r.container)} slot ${r.slot})`,
+      `「${r.label || "アイテム"}」を削除（${bag(r.container)}の${r.slot}番目）`);
+    case "delivery_send": return r.item === "gil"
+      ? L(`Send ${num(r.qty)} gil → delivery box (from ${from})`, `${num(r.qty)}ギルをポストへ送る（差出人：${from}）`)
+      : L(`Send ${r.qty} × ${r.label || r.item} → delivery box (from ${from})`, `「${r.label || r.item}」×${r.qty}をポストへ送る（差出人：${from}）`);
+    case "delivery_remove": return L(`Remove ${r.label || "item"} from the delivery box (deleted)`, `「${r.label || "アイテム"}」をポストから削除（消えます）`);
+    case "delivery_collect": { const gil = / gil$|ギル$/.test(r.label || "");
+      return L(`Collect ${r.label || "item"} from the delivery box → ${gil ? "gil" : "Inventory"}`,
+        `「${r.label || "アイテム"}」をポストから受け取る → ${gil ? "ギル" : "かばん"}`); }
+    case "delivery_collect_all": return r.slots
+      ? L(`Collect ${r.slots.length} selected deliver${r.slots.length > 1 ? "ies" : "y"} → Inventory`, `選んだ${r.slots.length}件をポストから受け取る → かばん`)
+      : L("Collect everything in the delivery box → Inventory", "ポストの中身をすべて受け取る → かばん");
+    case "delivery_remove_all": return r.slots
+      ? L(`Remove ${r.slots.length} selected deliver${r.slots.length > 1 ? "ies" : "y"} (deleted)`, `選んだ${r.slots.length}件をポストから削除（消えます）`)
+      : L("Remove everything from the delivery box (deleted)", "ポストの中身をすべて削除（消えます）");
+    case "delivery_renumber": return L("Repair the delivery box numbering", "ポストの番号を修復");
+    case "delivery_collect_gil": return L("Collect the gil waiting in the delivery box", "ポストに届いているギルを受け取る");
+    case "set_fame": { const a = c.fame_areas.find((x) => x.key === r.area)?.name;
+      return L(`${a} fame → level ${r.level}`, `${a}の名声 → レベル${r.level}`); }
+    case "key_item": return r.on ? L(`Give key item “${kiName(r.ki)}”`, `だいじなもの「${kiName(r.ki)}」を入手`)
+      : L(`Take key item “${kiName(r.ki)}”`, `だいじなもの「${kiName(r.ki)}」を削除`);
+    case "title": return r.current ? L(`Show title “${titleName(r.title)}”`, `称号「${titleName(r.title)}」を表示`)
+      : L(`Earn title “${titleName(r.title)}”`, `称号「${titleName(r.title)}」を獲得`);
+    case "rename": return L(`Rename → ${r.name}`, `名前 → ${r.name}`);
+    case "set_look": return L("Appearance: ", "外見：") + [r.race != null && raceLabel(r.race),
+      r.face != null && L("face ", "フェイス ") + S.catalog.faces[r.face].label, r.size != null && S.catalog.sizes[r.size]].filter(Boolean).join(L(", ", "、"));
+    case "gobbiebag": return r.parts ? L(`Gobbiebag → Parts I–${ROMAN[r.parts]} done`, `ゴブリンのかばん → その1〜${r.parts}まで完了`)
+      : L("Gobbiebag → no part done", "ゴブリンのかばん → 未着手");
+    case "mog_locker": {
+      const access = r.access != null && r.state !== "closed" ? c.features.locker_access.find((a) => a.id === r.access)?.name : null;
+      return L("Mog Locker → " + ({ closed: "never opened", expired: "opened, lease run out" }[r.state]
+        || `leased ${r.days === "max" ? "for good" : `for ${r.days} days`}`) + (access != null ? ` (${access})` : ""),
+      "モグロッカー → " + ({ closed: "未開設", expired: "開設済み・契約切れ" }[r.state]
+        || (r.days === "max" ? "無期限で契約" : `${r.days}日間契約`)) + (access != null ? `（${access}）` : ""));
+    }
+    case "mog_sack": return r.size ? L(`Mog Sack → ${r.size} slots`, `モグサック → ${r.size}枠`) : L("Mog Sack → not bought", "モグサック → 未購入");
+    case "outpost": { const o = r.region === "all" ? L("all", "すべて") : c.features.outposts.find((x) => x.id === r.region)?.name;
+      return L(`${r.on ? "Open" : "Close"} outpost warp: ${o}`, `アウトポストワープを${r.on ? "開通" : "閉鎖"}：${o}`); }
+    case "runic_portal": { const o = r.portal === "all" ? L("all", "すべて") : c.features.runic_portals.find((x) => x.id === r.portal)?.name;
+      return L(`${r.on ? "Attune" : "Unattune"} runic portal: ${o}`, `移送の幻灯を${r.on ? "登録" : "登録解除"}：${o}`); }
+    case "set_skill": { const k = c.skills.find((x) => x.key === r.skill)?.name || r.skill;
+      return L(`${k} skill → ${r.level}`, `${k}スキル → ${r.level}`); }
+    case "skills_to_cap": return L(`Every skill to its cap (${{ all: "every unlocked job", main: "main job" }[r.scope] || r.scope})`,
+      `すべてのスキルを上限まで（${{ all: "取得済みの全ジョブ", main: "メインジョブ" }[r.scope] || jobName(r.scope)}）`);
+    case "set_craft": { const k = c.crafts.find((x) => x.id === r.craft)?.name || r.craft;
+      return L(`${k} → ${r.level} (${craftRank(r.level)})`, `${k} → ${r.level}（${craftRank(r.level)}）`); }
+    case "weaponskill": { const w = c.weaponskills.find((x) => x.id === r.ws)?.name || r.ws;
+      return L(`${r.on ? "Learn" : "Forget"} weapon skill ${w}`, `ウェポンスキル「${w}」を${r.on ? "習得" : "忘れる"}`); }
+    case "home_point": { const h = r.point === "all" ? L("all", "すべて") : c.home_points.find((x) => x.id === r.point)?.name;
+      return L(`${r.on ? "Register" : "Unregister"} Home Point: ${h}`, `ホームポイント${r.on ? "を登録" : "の登録を解除"}：${h}`); }
+    case "survival_guide": { const h = r.guide === "all" ? L("all", "すべて") : c.survival_guides.find((x) => x.id === r.guide)?.name;
+      return L(`${r.on ? "Register" : "Unregister"} Survival Guide: ${h}`, `サバイバルガイド${r.on ? "を登録" : "の登録を解除"}：${h}`); }
+    case "attachment": { const a = r.item === "all" ? L("all", "すべて") : c.attachments.find((x) => x.id === r.item)?.name;
+      return L(`${r.on ? "Unlock" : "Lock"} attachment: ${a}`, `アタッチメント${r.on ? "を解放" : "を未解放に戻す"}：${a}`); }
     case "set_points": return `${c.points.find((p) => p.column === r.column)?.name} → ${num(r.amount)}`;
-    case "send_home": return "Send home (to the home point)";
-    case "set_nation": return `Allegiance → ${c.nations[r.nation]}`;
-    case "set_missions": { const L = c.mission_logs.find((l) => l.id === r.log), m = L?.missions[r.done - 1];
-      return `${L?.name} missions → done through ${m ? `${m.number} ${m.name}` : "none"}`; }
-    case "set_merit": return `Merit ${meritInfo(r.merit)?.name || r.merit} → ${r.upgrades}`;
-    case "merit_points": return `Unspent merit points → ${r.points}`;
+    case "send_home": return L("Send home (to the home point)", "ホームポイントへ戻す");
+    case "set_nation": return L(`Allegiance → ${c.nations[r.nation]}`, `所属国 → ${c.nations[r.nation]}`);
+    case "set_missions": { const ml = c.mission_logs.find((l) => l.id === r.log), m = ml?.missions[r.done - 1];
+      return L(`${ml?.name} missions → done through ${m ? `${m.number} ${m.name}` : "none"}`,
+        `${ml?.name} → ${m ? `${m.number}「${m.name}」まで完了` : "未着手"}`); }
+    case "set_merit": return L(`Merit ${meritInfo(r.merit)?.name || r.merit} → ${r.upgrades}`, `メリットポイント「${meritInfo(r.merit)?.name || r.merit}」→ ${r.upgrades}`);
+    case "merit_points": return L(`Unspent merit points → ${r.points}`, `未使用のメリットポイント → ${r.points}`);
   }
   return r.op;
 }
@@ -148,7 +249,7 @@ async function browseItems(keepFocus) {
 }
 const kiName = (id) => S.catalog.key_items.find((s) => s.id === id)?.name || id;
 const titleName = (id) => S.catalog.titles.find((s) => s.id === id)?.name || id;
-const raceLabel = (id) => { const r = S.catalog.races.find((x) => x.id === id); return r ? `${r.race} ${r.gender}` : id; };
+const raceLabel = (id) => { const r = S.catalog.races.find((x) => x.id === id); return r ? (r.label || `${r.race} ${r.gender}`) : id; };
 
 // one request per thing: a later edit of the same thing replaces the earlier one
 function keyOf(r) {
@@ -213,15 +314,17 @@ function drawQueue() {
   ol.innerHTML = S.queue.map((r, i) => {
     const lines = (byIndex[i] || []).map((l) => {
       if (l.kind === "error") return `<div class="error">${esc(l.text)}${l.req
-        ? `<br><button class="bypass" data-bypass="${esc(l.req)}" title="${esc(l.label)}">Bypass this requirement</button>` : ""}</div>`;
-      if (l.kind === "bypass") return `<div class="bypass">${esc(l.text)} <button class="ghost" data-unbypass="${esc(l.req)}">Undo</button></div>`;
+        ? `<br><button class="bypass" data-bypass="${esc(l.req)}" title="${esc(l.label)}">${L("Bypass this requirement", "この条件を無視")}</button>` : ""}</div>`;
+      if (l.kind === "bypass") return `<div class="bypass">${esc(l.text)} <button class="ghost" data-unbypass="${esc(l.req)}">${L("Undo", "元に戻す")}</button></div>`;
       return `<div class="${l.kind}">${esc(l.text)}</div>`;
     }).join("");
-    const before = S.queue.slice(0, i).map(describe);
-    const moved = r._moved && r._moved.after.some((d) => before.includes(d))
-      ? `<div class="moved">↓ moved below “${esc(r._moved.after.filter((d) => before.includes(d)).join("”, “"))}”: ${esc(r._moved.why)}</div>` : "";
-    const quiet = fresh && !lines ? '<div class="muted small">no change</div>' : "";
-    return `<li><div class="qhead"><span>${esc(describe(r))}</span><button class="ghost" data-del="${i}" title="Remove">×</button></div>
+    // the changes it moved below are kept as requests (not as text), so they still match after a language change
+    const before = S.queue.slice(0, i).map(reqKey);
+    const after = r._moved ? r._moved.after.filter((d) => before.includes(d)).map((d) => { try { return describe(JSON.parse(d)); } catch { return d; } }) : [];
+    const moved = after.length
+      ? `<div class="moved">${esc(L(`↓ moved below “${after.join("”, “")}”: ${r._moved.why}`, `↓「${after.join("」「")}」の後に移動：${r._moved.why}`))}</div>` : "";
+    const quiet = fresh && !lines ? `<div class="muted small">${L("no change", "変更なし")}</div>` : "";
+    return `<li><div class="qhead"><span>${esc(describe(r))}</span><button class="ghost" data-del="${i}" title="${L("Remove", "予定から外す")}">×</button></div>
       ${moved}<div class="preview">${lines}${quiet}</div></li>`;
   }).join("");
   $("#queueEmpty").classList.toggle("hidden", S.queue.length > 0);
@@ -270,7 +373,7 @@ async function runPlan() {
     if (order.length === S.queue.length && order.some((v, i) => v !== i)) {
       S.queue = order.map((i) => {
         const r = S.queue[i], m = p.moved?.[String(i)];
-        return m ? { ...r, _moved: { after: m.after.map((j) => describe(S.queue[j])), why: m.why } } : r;
+        return m ? { ...r, _moved: { after: m.after.map((j) => reqKey(S.queue[j])), why: m.why } } : r;
       });
       saveQueue();
       render();
@@ -286,10 +389,12 @@ async function runPlan() {
     const lines = [];
     p.blockers.forEach((b) => lines.push(`<div class="blocker">${esc(b)}</div>`));
     p.log.filter((l) => l.index == null).forEach((l) => lines.push(`<div class="${l.kind}">${esc(l.text)}</div>`));
-    if (p.errors.length) lines.push(`<div class="error">${p.errors.length} change${p.errors.length > 1 ? "s" : ""} can't be made yet (see above): fix or remove ${p.errors.length > 1 ? "them" : "it"} to apply.</div>`);
+    if (p.errors.length) lines.push(`<div class="error">${L(`${p.errors.length} change${p.errors.length > 1 ? "s" : ""} can't be made yet (see above): fix or remove ${p.errors.length > 1 ? "them" : "it"} to apply.`,
+      `まだ書き込めない変更が${p.errors.length}件あります（上を参照）。直すか予定から外すと書き込めます。`)}</div>`);
     const n = p.log.filter((l) => l.kind !== "warn").length;
-    if (!p.errors.length && n) lines.push(`<div class="change">${n} step${n > 1 ? "s" : ""} in all, written top to bottom in one go.</div>`);
-    box.innerHTML = lines.join("") || "<span class='muted'>No change.</span>";
+    if (!p.errors.length && n) lines.push(`<div class="change">${L(`${n} step${n > 1 ? "s" : ""} in all, written top to bottom in one go.`,
+      `全${n}ステップを、上から順にまとめて書き込みます。`)}</div>`);
+    box.innerHTML = lines.join("") || `<span class='muted'>${L("No change.", "変更はありません。")}</span>`;
     $("#applyBtn").disabled = !!(p.errors.length || p.blockers.length || !p.log.some((l) => l.kind !== "warn"));
   } catch (e) {
     box.innerHTML = `<div class="error">${esc(e.message)}</div>`;
@@ -301,12 +406,16 @@ async function runPlan() {
 async function apply() {
   if (!S.queue.length) return;
   const n = S.queue.length, b = S.bypass.length;
-  if (!await ask(`Write ${n} change${n > 1 ? "s" : ""} to ${S.state.name}, in the order listed${b ? `, with ${b} requirement${b > 1 ? "s" : ""} bypassed` : ""}? A backup of the character is made first.`, "Write changes")) return;
+  if (!await ask(L(`Write ${n} change${n > 1 ? "s" : ""} to ${S.state.name}, in the order listed${b ? `, with ${b} requirement${b > 1 ? "s" : ""} bypassed` : ""}? A backup of the character is made first.`,
+    `${S.state.name}に${n}件の変更を、並んでいる順に書き込みますか？${b ? `（${b}件の条件を無視します）` : ""}書き込む前にキャラクターのバックアップを取ります。`),
+  L("Write changes", "書き込む"))) return;
   $("#applyBtn").disabled = true;
   try {
     const r = await api("/api/apply", { charid: S.charid, requests: requests(), options: options() });
     S.queue = []; S.bypass = [];
-    banner(r.written ? `Written. Backup: <code>${esc(r.backup)}</code> (Backups tab, or the launcher's Co-op › Restore, puts it back).` : "Nothing to write.", "ok");
+    banner(r.written ? L(`Written. Backup: <code>${esc(r.backup)}</code> (Backups tab, or the launcher's Co-op › Restore, puts it back).`,
+      `書き込みました。バックアップ：<code>${esc(r.backup)}</code>（バックアップタブか、ランチャーの Co-op › Restore で元に戻せます）`)
+      : L("Nothing to write.", "書き込む変更はありませんでした。"), "ok");
     await loadChars();
     await loadState();
     queueChanged();
@@ -318,16 +427,26 @@ async function apply() {
 
 // ---------------------------------------------------------------- loading
 async function loadStatus() {
+  const seq = S.langSeq;
   S.status = await api("/api/status");
   const st = S.status;
+  const was = S.lang;
+  // (a status asked for before a language switch answered after it: its language is the old one)
+  if (seq === S.langSeq) S.lang = st.lang === "ja" ? "ja" : "en";
+  applyLang();
   const pills = [];
-  pills.push(st.db_up ? `<span class="pill ok">Database running (port ${st.db_port})${st.started_db ? ' <button id="stopDb">Stop</button>' : ""}</span>`
-    : `<span class="pill bad">Database stopped <button id="startDb">Start database</button></span>`);
-  pills.push(st.map_running ? `<span class="pill bad">World running — edits blocked (STOP it in the launcher)</span>` : `<span class="pill ok">World stopped — safe to edit</span>`);
-  pills.push(`<span class="pill">Era: ${esc(st.era.join(", "))} · cap ${st.max_level}</span>`);
+  pills.push(st.db_up ? `<span class="pill ok">${L(`Database running (port ${st.db_port})`, `データベース起動中（ポート ${st.db_port}）`)}${st.started_db ? ` <button id="stopDb">${L("Stop", "停止")}</button>` : ""}</span>`
+    : `<span class="pill bad">${L("Database stopped", "データベース停止中")} <button id="startDb">${L("Start database", "データベースを起動")}</button></span>`);
+  pills.push(st.map_running ? `<span class="pill bad">${L("World running — edits blocked (STOP it in the launcher)", "ワールド起動中：編集できません（ランチャーで STOP してください）")}</span>`
+    : `<span class="pill ok">${L("World stopped — safe to edit", "ワールド停止中：編集できます")}</span>`);
+  pills.push(`<span class="pill">${L(`Era: ${esc(st.era.join(", "))} · cap ${st.max_level}`, `時代設定：${esc(st.era.join("、"))} · レベル上限 ${st.max_level}`)}</span>`);
+  if (S.lang === "ja" && st.names_ja === false)
+    pills.push(`<span class="pill note">ゲーム内の名前はFFXIのクライアントから読み込みますが、読み込めなかったため英語で表示しています</span>`);
   $("#status").innerHTML = pills.join("");
-  const sb = $("#startDb"); if (sb) sb.onclick = async () => { sb.disabled = true; sb.textContent = "Starting…"; try { await api("/api/start-db", {}); await boot(); } catch (e) { banner(esc(e.message), "bad"); } };
+  const sb = $("#startDb"); if (sb) sb.onclick = async () => { sb.disabled = true; sb.textContent = L("Starting…", "起動中…"); try { await api("/api/start-db", {}); await boot(); } catch (e) { banner(esc(e.message), "bad"); } };
   const xb = $("#stopDb"); if (xb) xb.onclick = async () => { await api("/api/stop-db", {}); await loadStatus(); };
+  // the language was changed elsewhere (another tab of the editor): read the names again
+  if (was && was !== S.lang && S.catalog) reloadLang();
 }
 
 async function loadState() {
@@ -346,14 +465,14 @@ async function loadChars() {
 async function boot() {
   try {
     await loadStatus();
-    if (!S.status.db_up) { $("#panel").innerHTML = "<p class='muted'>Start the database to load characters.</p>"; return; }
+    if (!S.status.db_up) { $("#panel").innerHTML = `<p class='muted'>${L("Start the database to load characters.", "キャラクターを読み込むには、データベースを起動してください。")}</p>`; return; }
     S.catalog = await api("/api/catalog");
     await loadChars();
-    if (!S.chars.length) { $("#panel").innerHTML = "<p>No characters on your accounts yet.</p>"; return; }
+    if (!S.chars.length) { $("#panel").innerHTML = `<p>${L("No characters on your accounts yet.", "アカウントにキャラクターがまだいません。")}</p>`; return; }
     const sel = $("#charSelect");
     sel.onchange = async () => {
       const next = +sel.value;
-      if (S.queue.length && !await ask("Drop the pending changes and switch character?", "Switch")) { sel.value = S.charid; return; }
+      if (S.queue.length && !await ask(L("Drop the pending changes and switch character?", "変更予定を破棄して、キャラクターを切り替えますか？"), L("Switch", "切り替える"))) { sel.value = S.charid; return; }
       S.queue = []; S.bypass = []; saveQueue();
       S.charid = next; loadQueue(); banner(""); await loadState(); queueChanged();
     };
@@ -377,30 +496,35 @@ function drawUpdate() {
   const u = S.update, el = $("#update");
   if (!u || !u.newer || S.updateLater) { el.className = "banner update hidden"; el.innerHTML = ""; return; }
   el.className = "banner update";
-  el.innerHTML = `<span><b>Version ${esc(u.latest)} is out</b> (this is ${esc(u.current)}).</span>
-    ${u.can_install ? `<button id="updNow">Update now</button><span class="muted small">downloads ${(u.size / 1048576).toFixed(1)} MB from GitHub, then the editor restarts</span>`
+  const mb = (u.size / 1048576).toFixed(1);
+  el.innerHTML = `<span>${L(`<b>Version ${esc(u.latest)} is out</b> (this is ${esc(u.current)}).`, `<b>バージョン ${esc(u.latest)} が出ています</b>（今は ${esc(u.current)}）。`)}</span>
+    ${u.can_install ? `<button id="updNow">${L("Update now", "今すぐ更新")}</button><span class="muted small">${L(`downloads ${mb} MB from GitHub, then the editor restarts`, `GitHubから ${mb} MB をダウンロードして、エディターを再起動します`)}</span>`
       : `<span class="muted small">${esc(u.why_not || "")}</span>`}
-    <a href="${esc(u.notes_url)}" target="_blank" rel="noopener">What's new</a><button id="updLater">Later</button>`;
+    <a href="${esc(u.notes_url)}" target="_blank" rel="noopener">${L("What's new", "更新内容")}</a><button id="updLater">${L("Later", "あとで")}</button>`;
   $("#updLater").onclick = () => { S.updateLater = true; drawUpdate(); };
   const now = $("#updNow");
   if (now) now.onclick = async () => {
     const n = S.queue.length;
-    if (!await ask(`Update to ${u.latest}? The editor closes and opens again by itself in a few seconds${n ? `; the ${n} change${n > 1 ? "s" : ""} not yet applied will be lost` : ""}.`, "Update now")) return;
-    now.disabled = true; now.textContent = "Downloading…";
+    if (!await ask(L(`Update to ${u.latest}? The editor closes and opens again by itself in a few seconds${n ? `; the ${n} change${n > 1 ? "s" : ""} not yet applied will be lost` : ""}.`,
+      `${u.latest} に更新しますか？エディターはいったん閉じて、数秒後に自動で開き直します。${n ? `まだ書き込んでいない${n}件の変更は失われます。` : ""}`),
+    L("Update now", "今すぐ更新"))) return;
+    now.disabled = true; now.textContent = L("Downloading…", "ダウンロード中…");
     try {
       await api("/api/update", { action: "install" });
-      el.innerHTML = `<span><b>Installing ${esc(u.latest)}…</b> The editor closes now and opens again by itself.</span>`;
-    } catch (e) { now.disabled = false; now.textContent = "Update now"; banner(esc(e.message), "bad"); }
+      el.innerHTML = `<span>${L(`<b>Installing ${esc(u.latest)}…</b> The editor closes now and opens again by itself.`, `<b>${esc(u.latest)} をインストール中…</b> エディターはこのまま閉じて、自動で開き直します。`)}</span>`;
+    } catch (e) { now.disabled = false; now.textContent = L("Update now", "今すぐ更新"); banner(esc(e.message), "bad"); }
   };
 }
 function updateCard() {
   const u = S.update || {};
-  const line = u.error ? esc(u.error) : !u.enabled ? "Not checking." : u.newer ? `Version ${esc(u.latest)} is out (see the bar at the top).`
-    : u.latest ? `This is the latest version (${esc(u.current)}).` : "Checking…";
-  return `<div class="card"><h3>Updates</h3>
-    <div class="row"><label><input type="checkbox" id="updAuto" ${u.enabled !== false ? "checked" : ""}> Check for a new version when the editor opens</label>
-      <button id="updCheck">Check now</button></div>
-    <p class="muted small">${line} The check asks GitHub for the editor's latest release, and nothing else; updating downloads it from there and checks it against GitHub's checksum.</p></div>`;
+  const line = u.error ? esc(u.error) : !u.enabled ? L("Not checking.", "確認していません。")
+    : u.newer ? L(`Version ${esc(u.latest)} is out (see the bar at the top).`, `バージョン ${esc(u.latest)} が出ています（上のバーを見てください）。`)
+    : u.latest ? L(`This is the latest version (${esc(u.current)}).`, `最新バージョンです（${esc(u.current)}）。`) : L("Checking…", "確認中…");
+  return `<div class="card"><h3>${L("Updates", "アップデート")}</h3>
+    <div class="row"><label><input type="checkbox" id="updAuto" ${u.enabled !== false ? "checked" : ""}> ${L("Check for a new version when the editor opens", "エディターを開いたときに新しいバージョンを確認する")}</label>
+      <button id="updCheck">${L("Check now", "今すぐ確認")}</button></div>
+    <p class="muted small">${line} ${L("The check asks GitHub for the editor's latest release, and nothing else; updating downloads it from there and checks it against GitHub's checksum.",
+      "確認ではGitHubにエディターの最新リリースを問い合わせるだけで、ほかには何も送りません。更新はGitHubからダウンロードし、GitHubのチェックサムと照合します。")}</p></div>`;
 }
 
 // ---------------------------------------------------------------- tabs
@@ -432,8 +556,8 @@ function checklist(op, field, items, have, title, note, attr) {
   const all = queued((r) => r.op === op && r[field] === "all");
   const on = (id) => { const q = queued((r) => r.op === op && r[field] === id); return q ? q.on : all ? all.on : have.includes(id); };
   const n = items.filter((i) => on(i.id)).length;
-  return `<div class="card"><h3>${title} <span class="muted small">${n} of ${items.length}</span></h3>
-    <div class="row"><button data-${attr}all="1">All</button><button data-${attr}all="0">None</button></div>
+  return `<div class="card"><h3>${title} <span class="muted small">${L(`${n} of ${items.length}`, `${n} / ${items.length}`)}</span></h3>
+    <div class="row"><button data-${attr}all="1">${L("All", "すべて")}</button><button data-${attr}all="0">${L("None", "すべて外す")}</button></div>
     <div class="grid3">${items.map((i) => `<label><input type="checkbox" data-${attr}="${esc(i.id)}" ${on(i.id) ? "checked" : ""}> ${esc(i.name)}</label>`).join("")}</div>
     <p class="muted small">${note}</p></div>`;
 }
@@ -450,7 +574,8 @@ function bindChecklist(p, op, field, have, attr, parse = (v) => v) {
 function deliveryCard() {
   const s = S.state;
   const inc = s.delivery.filter((d) => d.box === 1), out = s.delivery.filter((d) => d.box === 2);
-  const what = (d) => d.item === 65535 ? `${num(d.qty)} gil` : `${esc(d.name)}${d.qty > 1 ? ` × ${d.qty}` : ""}`;
+  const gil = (n) => L(`${num(n)} gil`, `${num(n)}ギル`);
+  const what = (d) => d.item === 65535 ? gil(d.qty) : `${esc(d.name)}${d.qty > 1 ? ` × ${d.qty}` : ""}`;
   const sel = (S.ui.dsel ||= []).filter((n) => inc.some((d) => d.slot === n));
   S.ui.dsel = sel;
   // what the queue already does with a delivery: "collect", "remove" or nothing
@@ -461,35 +586,42 @@ function deliveryCard() {
   };
   const rows = inc.map((d) => {
     const f = fate(d.slot);
-    const label = d.item === 65535 ? `${num(d.qty)} gil` : `${d.name}${d.qty > 1 ? ` × ${d.qty}` : ""}`;
+    const label = d.item === 65535 ? gil(d.qty) : `${d.name}${d.qty > 1 ? ` × ${d.qty}` : ""}`;
     return `<div class="item ${f ? "pending" : ""}"><input type="checkbox" data-dsel="${d.slot}" ${sel.includes(d.slot) ? "checked" : ""} ${f ? "disabled" : ""}>
-      <span class="grow">${what(d)} <span class="muted small">from ${esc(d.sender || "?")}</span>
-      ${d.waiting ? '<span class="tag">waiting for room</span>' : ""}${f ? `<span class="tag">${f === "collect" ? "to collect" : "to remove"}</span>` : ""}</span>
-      <button data-dcl="${d.slot}" data-label="${esc(label)}" ${f === "collect" ? "disabled" : ""}>Collect</button>
-      <button class="danger" data-drm="${d.slot}" data-label="${esc(label)}" ${f === "remove" ? "disabled" : ""}>Remove</button></div>`;
+      <span class="grow">${what(d)} <span class="muted small">${L(`from ${esc(d.sender || "?")}`, `差出人：${esc(d.sender || "?")}`)}</span>
+      ${d.waiting ? `<span class="tag">${L("waiting for room", "空き待ち")}</span>` : ""}${f ? `<span class="tag">${f === "collect" ? L("to collect", "受け取り予定") : L("to remove", "削除予定")}</span>` : ""}</span>
+      <button data-dcl="${d.slot}" data-label="${esc(label)}" ${f === "collect" ? "disabled" : ""}>${L("Collect", "受け取る")}</button>
+      <button class="danger" data-drm="${d.slot}" data-label="${esc(label)}" ${f === "remove" ? "disabled" : ""}>${L("Remove", "削除")}</button></div>`;
   }).join("");
   const allQ = queued((r) => ["delivery_collect_all", "delivery_remove_all"].includes(r.op) && !r.slots);
   const batch = inc.length ? `<div class="row">
-      <button id="dColAll" ${allQ && allQ.op === "delivery_collect_all" ? "disabled" : ""}>Collect all</button>
-      <button id="dRmAll" class="danger" ${allQ && allQ.op === "delivery_remove_all" ? "disabled" : ""}>Remove all</button>
-      ${sel.length ? `<span class="muted small">${sel.length} selected:</span><button id="dColSel">Collect selected</button>
-        <button id="dRmSel" class="danger">Remove selected</button><button id="dSelNone">Clear</button>`
-        : '<span class="muted small">or tick deliveries to collect or remove just those</span>'}</div>` : "";
-  const sent = out.map((d) => `<div class="item"><span class="grow">${what(d)}</span><span class="muted small">${d.received ? "taken by the other side" : d.sent ? "sent" : "not sent yet"}</span></div>`).join("");
-  return `<div class="card"><h3>Delivery box <span class="muted small">${inc.length} to take out</span></h3>
-    ${s.delivery_unreadable ? `<div class="error">${s.delivery_unreadable} item${s.delivery_unreadable > 1 ? "s are" : " is"} numbered past 255 in the box, where the
-      server can't read ${s.delivery_unreadable > 1 ? "them" : "it"}: in the game, taking things out fails with "You can only hold one item of that type."
-      <button id="dFix" ${queued((r) => r.op === "delivery_renumber") ? "disabled" : ""}>Repair numbering</button></div>` : ""}
-    ${s.delivery_gil[0] ? `<div class="row"><button id="dCollect" ${queued((r) => r.op === "delivery_collect_gil") ? "disabled" : ""}>Collect ${num(s.delivery_gil[1])} gil</button>
-      <span class="muted small">from ${s.delivery_gil[0]} deliver${s.delivery_gil[0] > 1 ? "ies" : "y"} (auction sales, mostly), straight into ${esc(s.name)}'s gil</span></div>` : ""}
+      <button id="dColAll" ${allQ && allQ.op === "delivery_collect_all" ? "disabled" : ""}>${L("Collect all", "すべて受け取る")}</button>
+      <button id="dRmAll" class="danger" ${allQ && allQ.op === "delivery_remove_all" ? "disabled" : ""}>${L("Remove all", "すべて削除")}</button>
+      ${sel.length ? `<span class="muted small">${L(`${sel.length} selected:`, `${sel.length}件を選択中：`)}</span><button id="dColSel">${L("Collect selected", "選んだものを受け取る")}</button>
+        <button id="dRmSel" class="danger">${L("Remove selected", "選んだものを削除")}</button><button id="dSelNone">${L("Clear", "選択を解除")}</button>`
+        : `<span class="muted small">${L("or tick deliveries to collect or remove just those", "チェックを入れた宅配だけを受け取る・削除することもできます")}</span>`}</div>` : "";
+  const sent = out.map((d) => `<div class="item"><span class="grow">${what(d)}</span><span class="muted small">${d.received ? L("taken by the other side", "相手が受け取り済み") : d.sent ? L("sent", "送信済み") : L("not sent yet", "未送信")}</span></div>`).join("");
+  const bad = s.delivery_unreadable;
+  return `<div class="card"><h3>${L("Delivery box", "ポスト")} <span class="muted small">${L(`${inc.length} to take out`, `受け取れるもの ${inc.length}件`)}</span></h3>
+    ${bad ? `<div class="error">${L(`${bad} item${bad > 1 ? "s are" : " is"} numbered past 255 in the box, where the
+      server can't read ${bad > 1 ? "them" : "it"}: in the game, taking things out fails with "You can only hold one item of that type."`,
+      `ポストの中に、番号が255を超えていてサーバーが読めないアイテムが${bad}件あります。ゲーム内で取り出そうとすると「そのアイテムは1つしか持てません」という旨のメッセージが出て失敗します。`)}
+      <button id="dFix" ${queued((r) => r.op === "delivery_renumber") ? "disabled" : ""}>${L("Repair numbering", "番号を修復")}</button></div>` : ""}
+    ${s.delivery_gil[0] ? `<div class="row"><button id="dCollect" ${queued((r) => r.op === "delivery_collect_gil") ? "disabled" : ""}>${L(`Collect ${num(s.delivery_gil[1])} gil`, `${num(s.delivery_gil[1])}ギルを受け取る`)}</button>
+      <span class="muted small">${L(`from ${s.delivery_gil[0]} deliver${s.delivery_gil[0] > 1 ? "ies" : "y"} (auction sales, mostly), straight into ${esc(s.name)}'s gil`,
+        `${s.delivery_gil[0]}件の宅配から（ほとんどは競売の売上）。${esc(s.name)}の所持ギルに直接入ります`)}</span></div>` : ""}
     ${batch}
-    ${rows ? `<div class="list">${rows}</div>` : '<p class="muted small">Nothing in the incoming box.</p>'}
-    <div class="row"><label>Send gil <input id="dGil" type="number" min="1" max="999999999" style="width:150px"></label>
-      <button id="dGilSend">Send</button><span class="muted small">from ${esc(S.ui.sender || "Moogle")}</span></div>
-    ${sent ? `<h4>Sent by ${esc(s.name)}</h4><div class="list">${sent}</div><p class="muted small">The outgoing box is shown only: those items are on their way to other characters.</p>` : ""}
-    <p class="muted small">The box shows 8 at a time; the rest wait for room (marked) and move up as it empties. Collect takes a delivery
+    ${rows ? `<div class="list">${rows}</div>` : `<p class="muted small">${L("Nothing in the incoming box.", "受け取れるものはありません。")}</p>`}
+    <div class="row"><label>${L("Send gil", "ギルを送る")} <input id="dGil" type="number" min="1" max="999999999" style="width:150px"></label>
+      <button id="dGilSend">${L("Send", "送る")}</button><span class="muted small">${L(`from ${esc(S.ui.sender || "Moogle")}`, `差出人：${esc(S.ui.sender || "Moogle")}`)}</span></div>
+    ${sent ? `<h4>${L(`Sent by ${esc(s.name)}`, `${esc(s.name)}が送ったもの`)}</h4><div class="list">${sent}</div><p class="muted small">${L("The outgoing box is shown only: those items are on their way to other characters.",
+      "送信側は表示だけです。これらのアイテムはほかのキャラクターへ届けられる途中です。")}</p>` : ""}
+    <p class="muted small">${L(`The box shows 8 at a time; the rest wait for room (marked) and move up as it empties. Collect takes a delivery
       out the way the game does: into the Inventory (gil into the gil), keeping its charges; what doesn't fit, or a second Rare item,
-      stays in the box. Remove deletes it. To give items by mail, pick "Delivery box" under Give items.</p></div>`;
+      stays in the box. Remove deletes it. To give items by mail, pick "Delivery box" under Give items.`,
+      `ポストに表示されるのは一度に8件までで、残りは空き待ち（印付き）になり、空くと繰り上がります。「受け取る」はゲームと同じように取り出します。
+      アイテムはかばんへ（ギルは所持ギルへ）、使用回数もそのままです。入りきらないものや2つ目のRareアイテムはポストに残ります。「削除」はアイテムを消します。
+      宅配でアイテムを送るには、「アイテムを渡す」で送り先に「ポスト」を選んでください。`)}</p></div>`;
 }
 
 const TABS = {
@@ -499,38 +631,48 @@ const TABS = {
       const pendLook = queued((r) => r.op === "set_look") || {};
       const race = pendLook.race ?? s.race, face = pendLook.face ?? s.face, size = pendLook.size ?? s.size;
       const pendName = queued((r) => r.op === "rename");
-      return `<h2>${esc(s.name)} ${s.hardcore ? '<span class="tag hc">hardcore</span>' : ""}</h2>
-        <div class="card"><h3>Name</h3>
+      return `<h2>${esc(s.name)} ${s.hardcore ? `<span class="tag hc">${L("hardcore", "ハードコア")}</span>` : ""}</h2>
+        <div class="card"><h3>${L("Name", "名前")}</h3>
           <div class="row"><input id="nameIn" type="text" maxlength="15" value="${esc(pendName ? pendName.name : s.name)}">
-          <button id="nameBtn">Queue rename</button></div>
-          <p class="muted small">3–15 letters, capital first. Must not be taken by any character in this world (bots included).
-          A backup made before a rename only restores under the old name: rename back first to restore it.</p></div>
-        <div class="card"><h3>Appearance</h3>
+          <button id="nameBtn">${L("Queue rename", "名前の変更を予定に追加")}</button></div>
+          <p class="muted small">${L(`3–15 letters, capital first. Must not be taken by any character in this world (bots included).
+          A backup made before a rename only restores under the old name: rename back first to restore it.`,
+          `アルファベット3〜15文字で、1文字目は大文字です。このワールドのほかのキャラクター（ボットを含む）と同じ名前は使えません。
+          名前を変える前のバックアップは古い名前でしか復元できません。復元するときは、先に名前を元に戻してください。`)}</p></div>
+        <div class="card"><h3>${L("Appearance", "外見")}</h3>
           <div class="row">
-            <label>Race / gender <select id="raceIn">${c.races.map((r) => `<option value="${r.id}" ${r.id === race ? "selected" : ""}>${r.race} ${r.gender}</option>`).join("")}</select></label>
-            <label>Size <select id="sizeIn">${c.sizes.map((z, i) => `<option value="${i}" ${i === size ? "selected" : ""}>${z}</option>`).join("")}</select></label>
-            <span class="muted small">Face: ${esc(c.faces[face].label)}${face !== s.face || race !== s.race ? " (pending)" : ""}</span>
+            <label>${L("Race / gender", "種族・性別")} <select id="raceIn">${c.races.map((r) => `<option value="${r.id}" ${r.id === race ? "selected" : ""}>${esc(r.label || `${r.race} ${r.gender}`)}</option>`).join("")}</select></label>
+            <label>${L("Size", "サイズ")} <select id="sizeIn">${c.sizes.map((z, i) => `<option value="${i}" ${i === size ? "selected" : ""}>${z}</option>`).join("")}</select></label>
+            <span class="muted small">${L("Face: ", "フェイス：")}${esc(c.faces[face].label)}${face !== s.face || race !== s.race ? L(" (pending)", "（予定）") : ""}</span>
           </div>
           <div class="faces">${c.faces.map((f) => {
             const prefix = c.races.find((r) => r.id === race).face_prefix;
             const file = `${prefix}${Math.floor(f.id / 2) + 1}${"ab"[f.id % 2]}.jpg`;
             const cls = [f.id === s.face && race === s.race ? "current" : "", f.id === face && (face !== s.face || race !== s.race) ? "chosen" : ""].join(" ");
-            return `<button class="face ${cls}" data-face="${f.id}" title="Face ${f.label}"><img src="/faces/${file}" alt="Face ${f.label}" loading="lazy"><span>${f.label}</span></button>`;
+            const t = L(`Face ${f.label}`, `フェイス ${f.label}`);
+            return `<button class="face ${cls}" data-face="${f.id}" title="${t}"><img src="/faces/${file}" alt="${t}" loading="lazy"><span>${f.label}</span></button>`;
           }).join("")}</div>
-          <p class="muted small">Gender comes with the race (Mithra are female, Galka male). Gear stays as it is.
-          Stats are never edited here: the server works them out from race, jobs, levels and gear.</p></div>
-        <div class="card"><h3>Allegiance</h3>
+          <p class="muted small">${L(`Gender comes with the race (Mithra are female, Galka male). Gear stays as it is.
+          Stats are never edited here: the server works them out from race, jobs, levels and gear.`,
+          `性別は種族で決まります（ミスラは女性、ガルカは男性）。装備はそのままです。
+          ステータスはここでは編集しません。種族・ジョブ・レベル・装備からサーバーが計算します。`)}</p></div>
+        <div class="card"><h3>${L("Allegiance", "所属国")}</h3>
           <div class="row"><select id="nationIn">${c.nations.map((n, i) => `<option value="${i}" ${i === (queued((r) => r.op === "set_nation")?.nation ?? s.nation) ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
-            ${queued((r) => r.op === "set_nation") ? '<span class="tag pend">pending</span>' : ""}
-            <span class="muted small">rank ${s.ranks[s.nation] ?? "—"} · ${s.rank_points} rank points</span></div>
-          <p class="muted small">As at a nation's consulate: only between missions, rank points go back to 0 and Expeditionary Force insignias are returned.
-            The gil it costs at rank 1–3 isn't charged. Rank itself follows the nation's missions (Missions tab).</p></div>
-        <div class="card"><h3>Send home</h3>
-          <div class="row"><button id="homeBtn" ${s.home.zone ? "" : "disabled"}>${queued((r) => r.op === "send_home") ? "Queued ✓" : "Send to the home point"}</button>
-            <span class="muted small">${s.home.zone ? (s.home.at_home ? "already in its home point's zone" : `now in zone ${s.home.zone_now}, home point in zone ${s.home.zone}`) : "no home point set yet"}</span></div>
-          <p class="muted small">Moves the character to its home point, as returning home after a KO does: for one stuck where it can't load or move.</p></div>
-        <div class="card"><h3>Summary</h3>
-          <p>${esc(jobAbbr(s.mjob))} ${s.mlvl}${s.sjob ? ` / ${esc(jobAbbr(s.sjob))} ${s.slvl}` : ""} · level cap ${s.genkai} · ${num(s.gil)} gil · ${s.spells.length} spells</p></div>`;
+            ${queued((r) => r.op === "set_nation") ? PEND() : ""}
+            <span class="muted small">${L(`rank ${s.ranks[s.nation] ?? "—"} · ${s.rank_points} rank points`, `ランク ${s.ranks[s.nation] ?? "—"} · ランクポイント ${s.rank_points}`)}</span></div>
+          <p class="muted small">${L(`As at a nation's consulate: only between missions, rank points go back to 0 and Expeditionary Force insignias are returned.
+            The gil it costs at rank 1–3 isn't charged. Rank itself follows the nation's missions (Missions tab).`,
+            `領事館での手続きと同じく、ミッションの合間にだけ変えられます。ランクポイントは0に戻り、遠征軍の徽章は返却されます。
+            ランク1〜3でかかるギルはここでは引かれません。ランクそのものは所属国のミッションで決まります（ミッションタブ）。`)}</p></div>
+        <div class="card"><h3>${L("Send home", "ホームポイントへ戻す")}</h3>
+          <div class="row"><button id="homeBtn" ${s.home.zone ? "" : "disabled"}>${queued((r) => r.op === "send_home") ? QUEUED() : L("Send to the home point", "ホームポイントへ戻す")}</button>
+            <span class="muted small">${s.home.zone ? (s.home.at_home ? L("already in its home point's zone", "すでにホームポイントのあるエリアにいます")
+              : L(`now in zone ${s.home.zone_now}, home point in zone ${s.home.zone}`, `今はエリア ${s.home.zone_now}、ホームポイントはエリア ${s.home.zone}`)) : L("no home point set yet", "ホームポイントが未設定です")}</span></div>
+          <p class="muted small">${L("Moves the character to its home point, as returning home after a KO does: for one stuck where it can't load or move.",
+            "戦闘不能からホームポイントに戻るときと同じように、キャラクターをホームポイントへ移動します。読み込めない場所や動けない場所で詰まったときに使います。")}</p></div>
+        <div class="card"><h3>${L("Summary", "概要")}</h3>
+          <p>${esc(jobAbbr(s.mjob))} ${s.mlvl}${s.sjob ? ` / ${esc(jobAbbr(s.sjob))} ${s.slvl}` : ""} · ${L(`level cap ${s.genkai} · ${num(s.gil)} gil · ${s.spells.length} spells`,
+            `レベル上限 ${s.genkai} · ${num(s.gil)}ギル · 魔法 ${s.spells.length}`)}</p></div>`;
     },
     bind(p) {
       $("#nationIn", p).onchange = (e) => { const v = +e.target.value; if (v === S.state.nation) unqueue((r) => r.op === "set_nation"); else enqueue({ op: "set_nation", nation: v }); };
@@ -563,28 +705,32 @@ const TABS = {
         const lq = queued((r) => r.op === "set_level" && r.job === j.abbr);
         const lockQ = queued((r) => (r.op === "lock_job" || r.op === "unlock_job") && r.job === j.abbr);
         const lvl = lq ? lq.level : s.levels[j.abbr];
-        const tags = (s.mjob === j.id ? '<span class="tag main">main</span>' : "") + (s.sjob === j.id ? '<span class="tag sub">support</span>' : "")
-          + (lq || lockQ ? '<span class="tag pend">pending</span>' : "");
-        const lockBtn = j.base ? '<span class="muted small">starting job</span>'
-          : unlocked ? `<button data-lock="${j.abbr}" class="danger">Lock</button>` : `<button data-unlock="${j.abbr}">Unlock</button>`;
-        return `<tr class="${unlocked ? "" : "locked"}"><td><b>${j.abbr}</b> <span class="muted">${esc(j.name)}</span> ${tags}</td>
+        const tags = (s.mjob === j.id ? `<span class="tag main">${L("main", "メイン")}</span>` : "") + (s.sjob === j.id ? `<span class="tag sub">${L("support", "サポート")}</span>` : "")
+          + (lq || lockQ ? PEND() : "");
+        const lockBtn = j.base ? `<span class="muted small">${L("starting job", "基本ジョブ")}</span>`
+          : unlocked ? `<button data-lock="${j.abbr}" class="danger">${L("Lock", "未取得に戻す")}</button>` : `<button data-unlock="${j.abbr}">${L("Unlock", "取得")}</button>`;
+        return `<tr class="${unlocked ? "" : "locked"}"><td><b>${esc(j.short || j.abbr)}</b> <span class="muted">${esc(j.name)}</span> ${tags}</td>
           <td><input type="number" min="1" max="${c.max_level}" value="${lvl || ""}" placeholder="—" data-lvl="${j.abbr}"></td>
           <td>${lockBtn}</td>
-          <td><button data-main="${j.abbr}" ${s.mjob === j.id ? "disabled" : ""}>Main</button>
-              <button data-sub="${j.abbr}" ${s.sjob === j.id || s.mjob === j.id ? "disabled" : ""}>Support</button></td></tr>`;
+          <td><button data-main="${j.abbr}" ${s.mjob === j.id ? "disabled" : ""}>${L("Main", "メイン")}</button>
+              <button data-sub="${j.abbr}" ${s.sjob === j.id || s.mjob === j.id ? "disabled" : ""}>${L("Support", "サポート")}</button></td></tr>`;
       }).join("");
-      return `<h2>Jobs</h2>
+      return `<h2>${L("Jobs", "ジョブ")}</h2>
         <div class="card"><div class="row">
-          <span>Level cap <b>${capQ ? capQ.cap : s.genkai}</b>${capQ ? ' <span class="tag pend">pending</span>' : ""}</span>
-          <span>Support jobs <b>${(subQ ? subQ.on : s.subjob_unlocked) ? "unlocked" : "locked"}</b>${subQ ? ' <span class="tag pend">pending</span>' : ""}</span>
-          <button id="toFeatures" class="ghost">Change in Feature Unlocks →</button>
-          <button id="noSub" ${s.sjob ? "" : "disabled"}>Remove support job</button>
+          <span>${L("Level cap", "レベル上限")} <b>${capQ ? capQ.cap : s.genkai}</b>${capQ ? " " + PEND() : ""}</span>
+          <span>${L("Support jobs", "サポートジョブ")} <b>${(subQ ? subQ.on : s.subjob_unlocked) ? L("unlocked", "解放済み") : L("locked", "未解放")}</b>${subQ ? " " + PEND() : ""}</span>
+          <button id="toFeatures" class="ghost">${L("Change in Feature Unlocks →", "各種解放で変更 →")}</button>
+          <button id="noSub" ${s.sjob ? "" : "disabled"}>${L("Remove support job", "サポートジョブを外す")}</button>
         </div>
-        <p class="muted small">Raising a level past the cap does the Limit Break quests for you; unlocking a job flags its quest
+        <p class="muted small">${L(`Raising a level past the cap does the Limit Break quests for you; unlocking a job flags its quest
           (and gives its gesture key item and title). Advanced jobs need another job at ${c.advanced_job_level} first, as in the game:
           queue that job's level too (it moves above the unlock by itself), or bypass the requirement in Pending changes.
-          Experience inside the level resets to 0 when a level changes.</p></div>
-        <table><thead><tr><th>Job</th><th>Level</th><th>Unlock</th><th>Use as</th></tr></thead><tbody>${rows}</tbody></table>`;
+          Experience inside the level resets to 0 when a level changes.`,
+          `レベル上限を超えてレベルを上げると、限界突破クエストを自動でこなします。ジョブを取得すると、そのジョブのクエストが完了になります
+          （ジェスチャーのだいじなものと称号も手に入ります）。エクストラジョブは、ゲームと同じく先にほかのジョブをレベル${c.advanced_job_level}にする必要があります。
+          そのジョブのレベルも予定に追加するか（取得より上に自動で並びます）、変更予定で条件を無視してください。
+          レベルが変わると、そのレベル内の経験値は0に戻ります。`)}</p></div>
+        <table><thead><tr><th>${L("Job", "ジョブ")}</th><th>${L("Level", "レベル")}</th><th>${L("Unlock", "取得")}</th><th>${L("Use as", "設定")}</th></tr></thead><tbody>${rows}</tbody></table>`;
     },
     bind(p) {
       const s = S.state;
@@ -606,75 +752,93 @@ const TABS = {
     html() {
       const s = S.state, c = S.catalog, F = c.features, f = s.features;
       const pend = (op) => queued((r) => r.op === op);
-      const tag = (q) => q ? ' <span class="tag pend">pending</span>' : "";
+      const tag = (q) => q ? " " + PEND() : "";
+      const slots = (n) => L(`${n} slots`, `${n}枠`);
       // level cap and Limit Breaks
       const capQ = pend("set_genkai"), cap = capQ ? capQ.cap : s.genkai;
       const lbRows = F.limit_breaks.map((lb) => `<tr class="${s.genkai >= lb.cap ? "" : "locked"}"><td>${lb.cap}</td><td>${esc(lb.quest)}</td>
-          <td class="muted">a job at ${lb.needs}</td><td>${s.genkai >= lb.cap ? '<span class="st-done">done</span>' : "—"}</td></tr>`).join("");
+          <td class="muted">${L(`a job at ${lb.needs}`, `いずれかのジョブがレベル${lb.needs}`)}</td><td>${s.genkai >= lb.cap ? `<span class="st-done">${L("done", "完了")}</span>` : "—"}</td></tr>`).join("");
       const subQ = pend("subjob"), sub = subQ ? subQ.on : s.subjob_unlocked;
       // Gobbiebag
       const gq = pend("gobbiebag"), parts = gq ? gq.parts : f.gobbiebag.parts;
-      const gOpts = [`<option value="0" ${parts === 0 ? "selected" : ""}>no part done (${Math.max(F.start_inventory, 30)} slots)</option>`]
-        .concat(F.gobbiebag.map((g) => `<option value="${g.part}" ${g.part === parts ? "selected" : ""}>Parts I–${ROMAN[g.part]} · ${g.size} slots · needs Jeuno fame ${g.fame}</option>`)).join("");
+      const gOpts = [`<option value="0" ${parts === 0 ? "selected" : ""}>${L(`no part done (${Math.max(F.start_inventory, 30)} slots)`, `未着手（${Math.max(F.start_inventory, 30)}枠）`)}</option>`]
+        .concat(F.gobbiebag.map((g) => `<option value="${g.part}" ${g.part === parts ? "selected" : ""}>${L(`Parts I–${ROMAN[g.part]} · ${g.size} slots · needs Jeuno fame ${g.fame}`,
+          `その1〜${g.part} · ${g.size}枠 · ジュノの名声${g.fame}が必要`)}</option>`)).join("");
       // Mog Locker
       const lq = pend("mog_locker"), lk = f.locker;
       const lState = lq ? lq.state : lk.state, lDays = lq ? lq.days : (lk.forever ? "max" : Math.max(lk.days_left, 30));
       const lAccess = lq?.access ?? lk.access;
       // Mog Sack
       const sq = pend("mog_sack"), sack = sq ? sq.size : f.sack;
-      const sackOpts = [0, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80].map((n) => `<option value="${n}" ${n === sack ? "selected" : ""}>${n ? `${n} slots` : "not bought"}</option>`).join("");
+      const sackOpts = [0, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80].map((n) => `<option value="${n}" ${n === sack ? "selected" : ""}>${n ? slots(n) : L("not bought", "未購入")}</option>`).join("");
       // outposts / portals: a single queued change wins over an "all" one
       const opAll = queued((r) => r.op === "outpost" && r.region === "all"), rpAll = queued((r) => r.op === "runic_portal" && r.portal === "all");
       const opOn = (id) => { const q = queued((r) => r.op === "outpost" && r.region === id); return q ? q.on : opAll ? opAll.on : f.outposts.includes(id); };
       const rpOn = (id) => { const q = queued((r) => r.op === "runic_portal" && r.portal === id); return q ? q.on : rpAll ? rpAll.on : f.runic_portals.includes(id); };
-      const nation = ["San d'Oria", "Bastok", "Windurst"][s.nation] || "no nation";
-      return `<h2>Feature Unlocks</h2>
-        <div class="card"><h3>Level cap · Limit Breaks</h3>
-          <div class="row"><label>Level cap <select id="capIn">${c.genkai_steps.map((g) => `<option ${g === cap ? "selected" : ""}>${g}</option>`).join("")}</select></label>${tag(capQ)}
-            <span class="muted small">now ${s.genkai} · starts at ${F.initial_cap}</span></div>
-          <table><thead><tr><th>Cap</th><th>Limit Break quest</th><th>Needs</th><th>Status</th></tr></thead><tbody>${lbRows}</tbody></table>
-          <p class="muted small">Each quest is flagged complete for you (BLU, COR and PUP's own quest for 75 when that is the main job).
-            Lowering the cap lowers jobs above it. A job's level set past the cap breaks the limit too, with no extra requirement.</p></div>
-        <div class="card"><h3>Support jobs</h3>
-          <div class="row"><label><input type="checkbox" id="subIn" ${sub ? "checked" : ""}> Support jobs unlocked</label>${tag(subQ)}</div>
-          <p class="muted small">Flags Elder Memories (The Old Lady for Windurst). The game needs a job at ${c.subjob_quest_level} first.</p></div>
-        <div class="card"><h3>Gobbiebag</h3>
+      const nation = L(["San d'Oria", "Bastok", "Windurst"][s.nation] || "no nation", c.nations[s.nation] || "所属国なし");
+      return `<h2>${L("Feature Unlocks", "各種解放")}</h2>
+        <div class="card"><h3>${L("Level cap · Limit Breaks", "レベル上限 · 限界突破")}</h3>
+          <div class="row"><label>${L("Level cap", "レベル上限")} <select id="capIn">${c.genkai_steps.map((g) => `<option ${g === cap ? "selected" : ""}>${g}</option>`).join("")}</select></label>${tag(capQ)}
+            <span class="muted small">${L(`now ${s.genkai} · starts at ${F.initial_cap}`, `現在 ${s.genkai} · 初期値 ${F.initial_cap}`)}</span></div>
+          <table><thead><tr><th>${L("Cap", "上限")}</th><th>${L("Limit Break quest", "限界突破クエスト")}</th><th>${L("Needs", "条件")}</th><th>${L("Status", "状態")}</th></tr></thead><tbody>${lbRows}</tbody></table>
+          <p class="muted small">${L(`Each quest is flagged complete for you (BLU, COR and PUP's own quest for 75 when that is the main job).
+            Lowering the cap lowers jobs above it. A job's level set past the cap breaks the limit too, with no extra requirement.`,
+            `各クエストを完了にします（メインジョブが${jobName("BLU")}・${jobName("COR")}・${jobName("PUP")}なら、75へはそのジョブ専用のクエストを使います）。
+            上限を下げると、それより高いジョブのレベルも下がります。ジョブのレベルを上限より上に設定しても、追加の条件なしで限界突破します。`)}</p></div>
+        <div class="card"><h3>${L("Support jobs", "サポートジョブ")}</h3>
+          <div class="row"><label><input type="checkbox" id="subIn" ${sub ? "checked" : ""}> ${L("Support jobs unlocked", "サポートジョブを解放")}</label>${tag(subQ)}</div>
+          <p class="muted small">${L(`Flags Elder Memories (The Old Lady for Windurst). The game needs a job at ${c.subjob_quest_level} first.`,
+            `サポートジョブのクエスト（ウィンダスは別のクエスト）を完了にします。ゲームでは、先にいずれかのジョブをレベル${c.subjob_quest_level}にする必要があります。`)}</p></div>
+        <div class="card"><h3>${L("Gobbiebag", "ゴブリンのかばん")}</h3>
           <div class="row"><select id="gobIn">${gOpts}</select>${tag(gq)}</div>
-          <p class="muted small">Now: Parts done ${f.gobbiebag.parts}/10 · inventory ${f.gobbiebag.inventory} · satchel ${f.gobbiebag.satchel || "not open"} · Jeuno fame ${f.gobbiebag.jeuno_fame}.
+          <p class="muted small">${L(`Now: Parts done ${f.gobbiebag.parts}/10 · inventory ${f.gobbiebag.inventory} · satchel ${f.gobbiebag.satchel || "not open"} · Jeuno fame ${f.gobbiebag.jeuno_fame}.
             Each part grows the inventory (and the satchel) by 5, up to 80. ${F.start_inventory > 30 ? `This world starts every bag at ${F.start_inventory}, so below that the parts only change the quest log.` : ""}
-            A bag is never cut below items it holds.</p></div>
-        ${F.toau ? `<div class="card"><h3>Mog Locker</h3>
-          <div class="row"><select id="lkState">${[["closed", "never opened"], ["expired", "opened, lease run out"], ["lease", "leased"]].map(([v, t]) => `<option value="${v}" ${v === lState ? "selected" : ""}>${t}</option>`).join("")}</select>
+            A bag is never cut below items it holds.`,
+            `現在：${f.gobbiebag.parts}/10 完了 · かばん ${f.gobbiebag.inventory} · モグサッチェル ${f.gobbiebag.satchel || "未開放"} · ジュノの名声 ${f.gobbiebag.jeuno_fame}。
+            1つ完了するごとに、かばん（とモグサッチェル）が5枠ずつ増えます（最大80）。${F.start_inventory > 30 ? `このワールドではどのかばんも${F.start_inventory}枠から始まるため、それ以下ではクエストの記録が変わるだけです。` : ""}
+            入っているアイテムより小さくなることはありません。`)}</p></div>
+        ${F.toau ? `<div class="card"><h3>${L("Mog Locker", "モグロッカー")}</h3>
+          <div class="row"><select id="lkState">${[["closed", L("never opened", "未開設")], ["expired", L("opened, lease run out", "開設済み・契約切れ")], ["lease", L("leased", "契約中")]].map(([v, t]) => `<option value="${v}" ${v === lState ? "selected" : ""}>${t}</option>`).join("")}</select>
             <span id="lkLease" class="row ${lState === "lease" ? "" : "hidden"}" style="margin:0">
-              <label><input type="checkbox" id="lkForever" ${lDays === "max" ? "checked" : ""}> for good</label>
-              <label>for <input type="number" id="lkDays" min="1" max="9999" value="${lDays === "max" ? 30 : lDays}" ${lDays === "max" ? "disabled" : ""}> days from now</label></span>
-            <label>Access <select id="lkAccess">${F.locker_access.map((a) => `<option value="${a.id}" ${a.id === lAccess ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>
-            <button id="lkBtn">${lq ? "Update" : "Queue"}</button>${tag(lq)}</div>
-          <p class="muted small">Now: ${esc(lk.text)}, ${f.locker_size ? `${f.locker_size} slots` : "no slots"}. In the game Fubruhn in Aht Urhgan Whitegate opens it and
-            each Imperial Bronze Piece adds 7 days (Al Zahbi only) or 5 (all areas). Opening it gives 30 slots.</p></div>` : ""}
-        <div class="card"><h3>Mog Sack</h3>
+              <label><input type="checkbox" id="lkForever" ${lDays === "max" ? "checked" : ""}> ${L("for good", "無期限")}</label>
+              <label>${L("for ", "")}<input type="number" id="lkDays" min="1" max="9999" value="${lDays === "max" ? 30 : lDays}" ${lDays === "max" ? "disabled" : ""}>${L(" days from now", " 日間（今日から）")}</label></span>
+            <label>${L("Access", "利用範囲")} <select id="lkAccess">${F.locker_access.map((a) => `<option value="${a.id}" ${a.id === lAccess ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>
+            <button id="lkBtn">${lq ? L("Update", "更新") : L("Queue", "予定に追加")}</button>${tag(lq)}</div>
+          <p class="muted small">${L(`Now: ${esc(lk.text)}, ${f.locker_size ? `${f.locker_size} slots` : "no slots"}. In the game Fubruhn in Aht Urhgan Whitegate opens it and
+            each Imperial Bronze Piece adds 7 days (Al Zahbi only) or 5 (all areas). Opening it gives 30 slots.`,
+            `現在：${esc(lk.text)}、${f.locker_size ? `${f.locker_size}枠` : "枠なし"}。ゲームではアトルガン白門で開設し、
+            延長用の硬貨1枚ごとに7日（アルザビのみ）または5日（全エリア）延長されます。開設すると30枠になります。`)}</p></div>` : ""}
+        <div class="card"><h3>${L("Mog Sack", "モグサック")}</h3>
           <div class="row"><select id="sackIn">${sackOpts}</select>${tag(sq)}</div>
-          <p class="muted small">Now: ${f.sack ? `${f.sack} slots` : "not bought"}. The Artisan Moogle sells it at 30 slots (9,980 gil, not charged here) and grows it up to the inventory's size.</p></div>
-        <div class="card"><h3>Mog House exits</h3>
+          <p class="muted small">${L(`Now: ${f.sack ? `${f.sack} slots` : "not bought"}. The Artisan Moogle sells it at 30 slots (9,980 gil, not charged here) and grows it up to the inventory's size.`,
+            `現在：${f.sack ? `${f.sack}枠` : "未購入"}。ゲームではモーグリから30枠で買え（9,980ギル、ここでは引かれません）、かばんと同じ大きさまで広げられます。`)}</p></div>
+        <div class="card"><h3>${L("Mog House exits", "モグハウスの出口")}</h3>
           ${f.mog_exits.map((e) => { const q = queued((r) => r.op === "set_quest" && r.log === e.log && r.quest === e.quest);
             const on = q ? q.status === "done" : e.status === "done";
-            return `<div class="row" style="margin:4px 0"><label><input type="checkbox" data-exit="${e.log}:${e.quest}" ${on ? "checked" : ""}> ${esc(e.log_name)}: ${esc(e.name)}</label>${tag(q)}</div>`; }).join("")}
-          <p class="muted small">Each exit comes with its quest: ticking flags the quest complete and opens the exit.</p></div>
-        <div class="card"><h3>Outpost warps <span class="muted small">(${esc(nation)}'s)</span></h3>
-          <div class="row"><button data-opall="1">All</button><button data-opall="0">None</button></div>
+            return `<div class="row" style="margin:4px 0"><label><input type="checkbox" data-exit="${e.log}:${e.quest}" ${on ? "checked" : ""}> ${esc(e.log_name)}${L(": ", "：")}${esc(e.name)}</label>${tag(q)}</div>`; }).join("")}
+          <p class="muted small">${L("Each exit comes with its quest: ticking flags the quest complete and opens the exit.",
+            "出口はそれぞれのクエストとセットです。チェックを入れるとクエストが完了になり、出口が開きます。")}</p></div>
+        <div class="card"><h3>${L("Outpost warps", "アウトポストワープ")} <span class="muted small">${L(`(${esc(nation)}'s)`, `（${esc(nation)}）`)}</span></h3>
+          <div class="row"><button data-opall="1">${L("All", "すべて")}</button><button data-opall="0">${L("None", "すべて外す")}</button></div>
           <div class="grid3">${F.outposts.map((o) => `<label><input type="checkbox" data-op="${o.id}" ${opOn(o.id) ? "checked" : ""}> ${esc(o.name)}</label>`).join("")}</div>
-          <p class="muted small">An outpost's warp opens when you talk to its guard. Warping there still needs the region in your nation's (or an ally's) hands, as in the game.
-            ${F.unlock_outpost_warps ? "This world's UNLOCK_OUTPOST_WARPS setting already opens some for everyone." : ""}</p></div>
-        ${F.toau ? `<div class="card"><h3>Runic portals</h3>
-          <div class="row"><button data-rpall="1">All</button><button data-rpall="0">None</button></div>
+          <p class="muted small">${L(`An outpost's warp opens when you talk to its guard. Warping there still needs the region in your nation's (or an ally's) hands, as in the game.
+            ${F.unlock_outpost_warps ? "This world's UNLOCK_OUTPOST_WARPS setting already opens some for everyone." : ""}`,
+            `アウトポストのワープは、そこの門番に話しかけると開通します。ワープするには、ゲームと同じくその地方が自国（または同盟国）の支配下である必要があります。
+            ${F.unlock_outpost_warps ? "このワールドでは UNLOCK_OUTPOST_WARPS の設定で、いくつかが最初から全員に開通しています。" : ""}`)}</p></div>
+        ${F.toau ? `<div class="card"><h3>${L("Runic portals", "移送の幻灯")}</h3>
+          <div class="row"><button data-rpall="1">${L("All", "すべて")}</button><button data-rpall="0">${L("None", "すべて外す")}</button></div>
           <div class="grid3">${F.runic_portals.map((o) => `<label><input type="checkbox" data-rp="${o.id}" ${rpOn(o.id) ? "checked" : ""}> ${esc(o.name)}</label>`).join("")}</div>
-          <p class="muted small">Attuned portals in Aht Urhgan Whitegate. Using one still needs assault orders or a permit, as in the game.</p></div>` : ""}
-        ${checklist("home_point", "point", c.home_points, s.home_points, "Home Point warps",
-          "Registered by touching each crystal. This world has the Home Point teleport switched on (a later addition to the game); warping still costs what the crystal asks.", "hp")}
-        ${checklist("survival_guide", "guide", c.survival_guides, s.survival_guides, "Survival Guides",
-          "Registered by reading each guide. Warping still costs gil or tabs, as in the game.", "sg")}
-        ${F.toau ? checklist("attachment", "item", c.attachments, s.attachments, "Automaton attachments",
-          "Unlocked by trading the attachment as a Puppetmaster (it needs PUP unlocked). The heads and frames are not edited here.", "at") : ""}`;
+          <p class="muted small">${L("Attuned portals in Aht Urhgan Whitegate. Using one still needs assault orders or a permit, as in the game.",
+            "アトルガン白門で登録した移送の幻灯です。使うには、ゲームと同じくアサルトの指令か許可証が必要です。")}</p></div>` : ""}
+        ${checklist("home_point", "point", c.home_points, s.home_points, L("Home Point warps", "ホームポイントワープ"),
+          L("Registered by touching each crystal. This world has the Home Point teleport switched on (a later addition to the game); warping still costs what the crystal asks.",
+            "各クリスタルに触れると登録されます。このワールドではホームポイントのテレポート（後のバージョンで追加された機能）が有効です。ワープにはクリスタルが求める費用がかかります。"), "hp")}
+        ${checklist("survival_guide", "guide", c.survival_guides, s.survival_guides, L("Survival Guides", "サバイバルガイド"),
+          L("Registered by reading each guide. Warping still costs gil or tabs, as in the game.",
+            "各ガイドを読むと登録されます。ワープには、ゲームと同じくギルかタブが必要です。"), "sg")}
+        ${F.toau ? checklist("attachment", "item", c.attachments, s.attachments, L("Automaton attachments", "オートマトンのアタッチメント"),
+          L("Unlocked by trading the attachment as a Puppetmaster (it needs PUP unlocked). The heads and frames are not edited here.",
+            `からくり士でアタッチメントをトレードすると解放されます（${jobName("PUP")}の取得が必要）。ヘッドとフレームはここでは編集しません。`), "at") : ""}`;
     },
     bind(p) {
       const s = S.state, f = s.features;
@@ -726,26 +890,29 @@ const TABS = {
       const items = shown.map((sp) => {
         const q = queued((r) => (r.op === "learn_spell" || r.op === "forget_spell") && r.spell === sp.id);
         const has = q ? q.op === "learn_spell" : known.has(sp.id);
-        const lv = Object.entries(sp.levels).map(([j, l]) => `${j}${l}`).join(" ");
+        const lv = Object.entries(sp.levels).map(([j, l]) => `${jobShort(j)}${l}`).join(" ");
         return `<div class="item ${q ? "pending" : ""}"><input type="checkbox" data-sp="${sp.id}" ${has ? "checked" : ""}>
-          <span class="grow">${esc(sp.name)} ${sp.quest ? '<span class="tag">quest/fight</span>' : ""}</span><span class="muted small">${esc(lv)}</span></div>`;
+          <span class="grow">${esc(sp.name)} ${sp.quest ? `<span class="tag">${L("quest/fight", "クエスト・戦闘")}</span>` : ""}</span><span class="muted small">${esc(lv)}</span></div>`;
       }).join("");
       const la = queued((r) => r.op === "learn_all" && r.scope === (S.ui.laScope || "all"));
-      return `<h2>Spells <span class="muted small">${s.spells.length} known</span></h2>
-        <div class="card"><h3>Learn everything the levels allow</h3><div class="row">
-          <select id="laScope"><option value="all">every unlocked job</option><option value="main">main job only</option><option value="main_sub">main + support job</option>
-            <optgroup label="one job">${c.jobs.map((j) => {
+      return `<h2>${L("Spells", "魔法")} <span class="muted small">${L(`${s.spells.length} known`, `習得済み ${s.spells.length}`)}</span></h2>
+        <div class="card"><h3>${L("Learn everything the levels allow", "今のレベルで覚えられる魔法をすべて習得")}</h3><div class="row">
+          <select id="laScope"><option value="all">${L("every unlocked job", "取得済みの全ジョブ")}</option><option value="main">${L("main job only", "メインジョブのみ")}</option><option value="main_sub">${L("main + support job", "メイン＋サポートジョブ")}</option>
+            <optgroup label="${L("one job", "ジョブを指定")}">${c.jobs.map((j) => {
               const lq = queued((r) => r.op === "set_level" && r.job === j.abbr);
               const lvl = lq ? lq.level : s.levels[j.abbr];
               const open = s.unlocked.includes(j.id) || lq || queued((r) => r.op === "unlock_job" && r.job === j.abbr);
-              return `<option value="${j.abbr}" ${S.ui.laScope === j.abbr ? "selected" : ""}>${j.abbr} ${j.name}${open ? ` (level ${lvl || 1})` : " (locked)"}</option>`;
+              return `<option value="${j.abbr}" ${S.ui.laScope === j.abbr ? "selected" : ""}>${L(`${j.abbr} ${j.name}${open ? ` (level ${lvl || 1})` : " (locked)"}`,
+                `${j.name}${open ? `（レベル${lvl || 1}）` : "（未取得）"}`)}</option>`;
             }).join("")}</optgroup></select>
-          <label><input type="checkbox" id="laAv"> include avatars (normally from quests)</label>
-          <button id="laBtn">${la ? "Queued ✓" : "Queue"}</button></div>
-          <p class="muted small">Only spells of this world's era, at or below each job's current level. Apply level changes in the same batch first: the preview counts them.</p></div>
-        <div class="row"><select id="spJob"><option value="">all jobs</option>${c.jobs.map((j) => `<option ${j.abbr === job ? "selected" : ""}>${j.abbr}</option>`).join("")}</select>
-          <input id="spText" type="search" placeholder="search spells" value="${esc(ui.spellText || "")}">
-          <span class="muted small">${list.length} spells${list.length > shown.length ? ` (first ${shown.length} shown)` : ""}</span></div>
+          <label><input type="checkbox" id="laAv"> ${L("include avatars (normally from quests)", "召喚獣も含める（ふつうはクエストで習得）")}</label>
+          <button id="laBtn">${la ? QUEUED() : L("Queue", "予定に追加")}</button></div>
+          <p class="muted small">${L("Only spells of this world's era, at or below each job's current level. Apply level changes in the same batch first: the preview counts them.",
+            "このワールドの時代設定にある魔法のうち、各ジョブの今のレベル以下のものだけです。同じ予定に入れたレベル変更も数に入れてプレビューします。")}</p></div>
+        <div class="row"><select id="spJob"><option value="">${L("all jobs", "すべてのジョブ")}</option>${c.jobs.map((j) => `<option value="${j.abbr}" ${j.abbr === job ? "selected" : ""}>${esc(j.short || j.abbr)}</option>`).join("")}</select>
+          <input id="spText" type="search" placeholder="${L("search spells", "魔法を検索")}" value="${esc(ui.spellText || "")}">
+          <span class="muted small">${L(`${list.length} spells${list.length > shown.length ? ` (first ${shown.length} shown)` : ""}`,
+            `${list.length}件${list.length > shown.length ? `（先頭の${shown.length}件を表示）` : ""}`)}</span></div>
         <div class="list">${items}</div>`;
     },
     bind(p) {
@@ -771,42 +938,53 @@ const TABS = {
       const rows = s.skills.map((k) => {
         const q = pend("set_skill", "skill", k.key);
         const jobs = c.skills.find((x) => x.id === k.id)?.jobs || {};
-        return `<tr class="${k.cap ? "" : "locked"}"><td><b>${esc(k.name)}</b>${q ? ' <span class="tag pend">pending</span>' : ""}</td>
+        return `<tr class="${k.cap ? "" : "locked"}"><td><b>${esc(k.name)}</b>${q ? " " + PEND() : ""}</td>
           <td>${k.level}</td>
-          <td class="nowrap">${k.cap ? `${k.cap} <span class="muted small">${esc(k.cap_job)}</span>` : '<span class="muted small">no job has it</span>'}</td>
+          <td class="nowrap">${k.cap ? `${k.cap} <span class="muted small">${esc(k.cap_job)}</span>` : `<span class="muted small">${L("no job has it", "どのジョブにもない")}</span>`}</td>
           <td class="nowrap"><input type="number" min="0" value="${q ? q.level : k.level}" data-skill="${k.key}" style="width:70px">
-            <button data-skillmax="${k.key}" ${k.cap && k.cap !== k.level ? "" : "disabled"}>Cap</button></td>
-          <td class="muted small">${esc(Object.entries(jobs).map(([j, r]) => `${j} ${r}`).join(" · "))}</td></tr>`;
+            <button data-skillmax="${k.key}" ${k.cap && k.cap !== k.level ? "" : "disabled"}>${L("Cap", "上限へ")}</button></td>
+          <td class="muted small">${esc(Object.entries(jobs).map(([j, r]) => `${jobShort(j)} ${r}`).join(" · "))}</td></tr>`;
       }).join("");
       const craftRows = c.crafts.map((cr) => {
         const now = s.crafts.find((x) => x.id === cr.id), q = pend("set_craft", "craft", cr.id);
-        return `<tr><td><b>${esc(cr.name)}</b>${q ? ' <span class="tag pend">pending</span>' : ""}</td>
+        return `<tr><td><b>${esc(cr.name)}</b>${q ? " " + PEND() : ""}</td>
           <td>${now.level} <span class="muted small">${esc(now.rank_name)}</span></td>
           <td class="nowrap"><input type="number" min="0" max="${c.craft_max}" value="${q ? q.level : now.level}" data-craft="${cr.id}" style="width:70px">
             <span class="muted small">${q ? esc(craftRank(q.level)) : ""}</span></td></tr>`;
       }).join("");
-      return `<h2>Skills</h2>
-        <div class="card"><h3>Raise every skill to its cap</h3><div class="row">
-          <select id="capScope"><option value="all">every unlocked job</option><option value="main">main job only</option>
-            <optgroup label="one job">${c.jobs.map((j) => `<option value="${j.abbr}" ${scope === j.abbr ? "selected" : ""}>${j.abbr} ${esc(j.name)} (level ${s.levels[j.abbr] || 0})</option>`).join("")}</optgroup></select>
-          <button id="capBtn">${capQ ? "Queued ✓" : "Queue"}</button></div>
-          <p class="muted small">A skill goes up to the highest cap among the character's jobs at their levels, as skill gained on one job stays.
+      const rk = c.craft_ranks || [];
+      return `<h2>${L("Skills", "スキル")}</h2>
+        <div class="card"><h3>${L("Raise every skill to its cap", "すべてのスキルを上限まで上げる")}</h3><div class="row">
+          <select id="capScope"><option value="all">${L("every unlocked job", "取得済みの全ジョブ")}</option><option value="main">${L("main job only", "メインジョブのみ")}</option>
+            <optgroup label="${L("one job", "ジョブを指定")}">${c.jobs.map((j) => `<option value="${j.abbr}" ${scope === j.abbr ? "selected" : ""}>${L(`${j.abbr} ${esc(j.name)} (level ${s.levels[j.abbr] || 0})`,
+              `${esc(j.name)}（レベル${s.levels[j.abbr] || 0}）`)}</option>`).join("")}</optgroup></select>
+          <button id="capBtn">${capQ ? QUEUED() : L("Queue", "予定に追加")}</button></div>
+          <p class="muted small">${L(`A skill goes up to the highest cap among the character's jobs at their levels, as skill gained on one job stays.
             The cap comes from the job's rank in the skill (A+ … G) and its level, from the world's own tables.
-            Skills are only raised, never lowered. Levels changed in the same batch count: the preview uses them.</p></div>
-        <div class="card"><h3>Combat and magic skills</h3>
-          <table><thead><tr><th>Skill</th><th>Now</th><th>Cap</th><th>Set to</th><th>Ranks</th></tr></thead><tbody>${rows}</tbody></table>
-          <p class="muted small">The cap shown is for the current levels. In a fight the server uses the cap of the job you are on,
-            so a skill above it counts from the moment that job reaches it. The automaton's skills follow its frame and are not edited here.</p></div>
-        <div class="card"><h3>Weapon skills from quests</h3>
+            Skills are only raised, never lowered. Levels changed in the same batch count: the preview uses them.`,
+            `あるジョブで上げたスキルはそのまま残るので、キャラクターの各ジョブの今のレベルでの上限のうち、いちばん高いところまで上げます。
+            上限は、そのジョブのスキル適性（A+〜G）とレベルから、ワールド自身の表で決まります。
+            スキルは上げるだけで、下げることはありません。同じ予定に入れたレベル変更も、プレビューに反映されます。`)}</p></div>
+        <div class="card"><h3>${L("Combat and magic skills", "戦闘スキル・魔法スキル")}</h3>
+          <table><thead><tr><th>${L("Skill", "スキル")}</th><th>${L("Now", "現在")}</th><th>${L("Cap", "上限")}</th><th>${L("Set to", "変更後")}</th><th>${L("Ranks", "適性")}</th></tr></thead><tbody>${rows}</tbody></table>
+          <p class="muted small">${L(`The cap shown is for the current levels. In a fight the server uses the cap of the job you are on,
+            so a skill above it counts from the moment that job reaches it. The automaton's skills follow its frame and are not edited here.`,
+            `表示している上限は今のレベルでのものです。戦闘では今のジョブの上限が使われるので、それを超えたスキルは、そのジョブが上限に追いついた時点から効きます。
+            オートマトンのスキルはフレームで決まるため、ここでは編集しません。`)}</p></div>
+        <div class="card"><h3>${L("Weapon skills from quests", "クエストで覚えるウェポンスキル")}</h3>
           <div class="grid3">${c.weaponskills.map((w) => { const q = queued((r) => r.op === "weaponskill" && r.ws === w.id);
             const on = q ? q.on : s.weaponskills.includes(w.id);
-            return `<label title="${esc(w.quest.log_name)}: ${esc(w.quest.name)}"><input type="checkbox" data-ws="${w.id}" ${on ? "checked" : ""}> ${esc(w.name)} <span class="muted small">${esc(w.quest.name)}</span></label>`; }).join("")}</div>
-          <p class="muted small">Each is taught by its quest, so the two stay in step: learning one flags its quest complete, and flagging the quest (Quests tab) teaches it.
-            Using it still needs the skill level the game asks for.</p></div>
-        <div class="card"><h3>Crafts</h3>
-          <table><thead><tr><th>Craft</th><th>Now</th><th>Set to</th></tr></thead><tbody>${craftRows}</tbody></table>
-          <p class="muted small">0 to ${c.craft_max}. The guild rank goes with the level (Amateur up to 10, Recruit 11–20 … Veteran 91–100), as the guild's tests
-            would have given it. Above ${c.craft_common_cap} the crafts (not fishing) share ${c.craft_specialization} levels in this world.</p></div>`;
+            return `<label title="${esc(w.quest.log_name)}${L(": ", "：")}${esc(w.quest.name)}"><input type="checkbox" data-ws="${w.id}" ${on ? "checked" : ""}> ${esc(w.name)} <span class="muted small">${esc(w.quest.name)}</span></label>`; }).join("")}</div>
+          <p class="muted small">${L(`Each is taught by its quest, so the two stay in step: learning one flags its quest complete, and flagging the quest (Quests tab) teaches it.
+            Using it still needs the skill level the game asks for.`,
+            `それぞれクエストで覚えるので、両者は連動します。習得するとそのクエストが完了になり、クエストを完了にすると（クエストタブ）習得します。
+            使うには、ゲームが求めるスキル値が必要です。`)}</p></div>
+        <div class="card"><h3>${L("Crafts", "合成スキル")}</h3>
+          <table><thead><tr><th>${L("Craft", "合成")}</th><th>${L("Now", "現在")}</th><th>${L("Set to", "変更後")}</th></tr></thead><tbody>${craftRows}</tbody></table>
+          <p class="muted small">${L(`0 to ${c.craft_max}. The guild rank goes with the level (Amateur up to 10, Recruit 11–20 … Veteran 91–100), as the guild's tests
+            would have given it. Above ${c.craft_common_cap} the crafts (not fishing) share ${c.craft_specialization} levels in this world.`,
+            `0〜${c.craft_max}。ギルドランクは、ギルドの昇級試験を受けた場合と同じようにスキル値で決まります（${esc(rk[0] || "")}は10まで、${esc(rk[1] || "")}は11〜20 … ${esc(rk[9] || "")}は91〜100）。
+            このワールドでは、${c.craft_common_cap}を超える分を合成スキル全体（釣りを除く）で${c.craft_specialization}まで分け合います。`)}</p></div>`;
     },
     bind(p) {
       const s = S.state;
@@ -838,21 +1016,26 @@ const TABS = {
     html() {
       const s = S.state, c = S.catalog;
       const pendNation = queued((r) => r.op === "set_nation")?.nation ?? s.nation;
-      const cards = c.mission_logs.map((L) => {
-        const st = s.missions[L.id], q = queued((r) => r.op === "set_missions" && r.log === L.id);
+      const cards = c.mission_logs.map((ml) => {
+        const st = s.missions[ml.id], q = queued((r) => r.op === "set_missions" && r.log === ml.id);
         const done = q ? q.done : st.done;
-        const mine = !L.nation || L.id === pendNation;
-        if (L.nation && !mine) return "";
-        const opts = [`<option value="0" ${done === 0 ? "selected" : ""}>none done</option>`].concat(L.missions.map((m, i) =>
-          `<option value="${i + 1}" ${i + 1 === done ? "selected" : ""}>through ${esc(m.number)} ${esc(m.name)}${m.rank ? ` (rank ${m.rank})` : ""}</option>`)).join("");
-        return `<div class="card"><h3>${esc(L.name)}${L.nation ? " (the character's nation)" : ""}</h3>
-          <div class="row"><label>Done <select data-ms="${L.id}">${opts}</select></label>${q ? '<span class="tag pend">pending</span>' : ""}
-            <span class="muted small">now ${st.done} of ${L.missions.length} done${st.current ? ` · current: ${esc(st.current)}` : ""}${L.nation ? ` · rank ${s.ranks[L.id]}` : ""}</span></div></div>`;
+        const mine = !ml.nation || ml.id === pendNation;
+        if (ml.nation && !mine) return "";
+        const opts = [`<option value="0" ${done === 0 ? "selected" : ""}>${L("none done", "未着手")}</option>`].concat(ml.missions.map((m, i) =>
+          `<option value="${i + 1}" ${i + 1 === done ? "selected" : ""}>${L(`through ${esc(m.number)} ${esc(m.name)}${m.rank ? ` (rank ${m.rank})` : ""}`,
+            `${esc(m.number)}「${esc(m.name)}」まで${m.rank ? `（ランク${m.rank}）` : ""}`)}</option>`)).join("");
+        return `<div class="card"><h3>${esc(ml.name)}${ml.nation ? L(" (the character's nation)", "（所属国）") : ""}</h3>
+          <div class="row"><label>${L("Done", "完了")} <select data-ms="${ml.id}">${opts}</select></label>${q ? PEND() : ""}
+            <span class="muted small">${L(`now ${st.done} of ${ml.missions.length} done${st.current ? ` · current: ${esc(st.current)}` : ""}${ml.nation ? ` · rank ${s.ranks[ml.id]}` : ""}`,
+              `現在 ${st.done}/${ml.missions.length} 完了${st.current ? ` · 進行中：${esc(st.current)}` : ""}${ml.nation ? ` · ランク ${s.ranks[ml.id]}` : ""}`)}</span></div></div>`;
       }).join("");
-      return `<h2>Missions</h2>
-        <p class="muted small">Pick how far each story is done: those missions are flagged complete in order and the next one becomes current
+      return `<h2>${L("Missions", "ミッション")}</h2>
+        <p class="muted small">${L(`Pick how far each story is done: those missions are flagged complete in order and the next one becomes current
           (a nation's next mission is taken from a gate guard). The rank and the titles they give come with them; their key items and gil don't.
-          Chains of Promathia keeps its progress in steps inside each mission and isn't edited here. Only the character's own nation's missions can be done.</p>
+          Chains of Promathia keeps its progress in steps inside each mission and isn't edited here. Only the character's own nation's missions can be done.`,
+          `各ストーリーをどこまで進めるかを選んでください。そこまでのミッションが順に完了になり、次のミッションが進行中になります
+          （国のミッションは、次のものを門番から受けます）。ランクと称号はついてきますが、だいじなものとギルはもらえません。
+          プロマシアの呪縛はミッションの中の段階で進行を管理しているため、ここでは編集しません。進められるのは所属国のミッションだけです。`)}</p>
         ${cards}`;
     },
     bind(p) {
@@ -871,16 +1054,18 @@ const TABS = {
       const mpQ = queued((r) => r.op === "merit_points");
       const cats = c.merit_categories.map((cat) => {
         const used = cat.merits.reduce((n, m) => n + val(m.id), 0);
-        return `<div class="card"><h3>${esc(cat.name)} <span class="muted small">${used} of ${cat.max}</span></h3><div class="grid3">${cat.merits.map((m) => {
+        return `<div class="card"><h3>${esc(cat.name)} <span class="muted small">${L(`${used} of ${cat.max}`, `${used} / ${cat.max}`)}</span></h3><div class="grid3">${cat.merits.map((m) => {
           const pend = queued((r) => r.op === "set_merit" && r.merit === m.id);
-          return `<label>${esc(m.name)} <select data-merit="${m.id}">${Array.from({ length: m.max + 1 }, (_, i) => `<option ${i === val(m.id) ? "selected" : ""}>${i}</option>`).join("")}</select>${pend ? ' <span class="tag pend">pending</span>' : ""}</label>`;
+          return `<label>${esc(m.name)} <select data-merit="${m.id}">${Array.from({ length: m.max + 1 }, (_, i) => `<option ${i === val(m.id) ? "selected" : ""}>${i}</option>`).join("")}</select>${pend ? " " + PEND() : ""}</label>`;
         }).join("")}</div></div>`;
       }).join("");
-      return `<h2>Merits</h2>
-        <div class="card"><div class="row"><label>Unspent merit points <input type="number" id="mpIn" min="0" max="${c.max_merit_points}" value="${mpQ ? mpQ.points : s.merit_points}"></label>
-          <span class="muted small">0 – ${c.max_merit_points} (map.lua MAX_MERIT_POINTS)</span></div>
-          <p class="muted small">Merit points come from limit points at level ${c.max_level}: raising merits or points needs a job there (bypassable).
-            Each merit and each group has the era's limit. The points a merit costs aren't taken. Job merits work only on that job, as in the game.</p></div>
+      return `<h2>${L("Merits", "メリットポイント")}</h2>
+        <div class="card"><div class="row"><label>${L("Unspent merit points", "未使用のメリットポイント")} <input type="number" id="mpIn" min="0" max="${c.max_merit_points}" value="${mpQ ? mpQ.points : s.merit_points}"></label>
+          <span class="muted small">${L(`0 – ${c.max_merit_points} (map.lua MAX_MERIT_POINTS)`, `0〜${c.max_merit_points}（map.lua の MAX_MERIT_POINTS）`)}</span></div>
+          <p class="muted small">${L(`Merit points come from limit points at level ${c.max_level}: raising merits or points needs a job there (bypassable).
+            Each merit and each group has the era's limit. The points a merit costs aren't taken. Job merits work only on that job, as in the game.`,
+            `メリットポイントはレベル${c.max_level}でリミットポイントからたまります。強化やポイントを増やすには、そのレベルのジョブが必要です（条件は無視できます）。
+            各項目とグループには時代設定の上限があります。強化に必要なポイントは引かれません。ジョブ別の項目は、ゲームと同じくそのジョブのときだけ効きます。`)}</p></div>
         ${cats}`;
     },
     bind(p) {
@@ -900,57 +1085,64 @@ const TABS = {
       const bags = s.bags.map((b) => `<div class="bag"><h4>${esc(b.name)} <span class="muted small">${b.used}/${b.size}</span></h4>
         ${b.items.length ? `<div class="list">${b.items.map((it) => {
           const rq = queued((r) => r.op === "remove_item" && r.container === b.id && r.slot === it.slot);
-          return `<div class="item ${rq ? "pending" : ""}"><span class="grow">${esc(it.name)}${it.qty > 1 ? ` × ${it.qty}` : ""} ${it.equipped ? '<span class="tag main">equipped</span>' : ""}</span>
-            <button class="danger" data-rm="${b.id}:${it.slot}" data-label="${esc(it.name)}" ${rq ? "disabled" : ""}>Remove</button></div>`;
-        }).join("")}</div>` : '<p class="muted small">empty</p>'}</div>`).join("");
+          return `<div class="item ${rq ? "pending" : ""}"><span class="grow">${esc(it.name)}${it.qty > 1 ? ` × ${it.qty}` : ""} ${it.equipped ? `<span class="tag main">${L("equipped", "装備中")}</span>` : ""}</span>
+            <button class="danger" data-rm="${b.id}:${it.slot}" data-label="${esc(it.name)}" ${rq ? "disabled" : ""}>${L("Remove", "削除")}</button></div>`;
+        }).join("")}</div>` : `<p class="muted small">${L("empty", "空")}</p>`}</div>`).join("");
       const f = ib(), data = ui.ibData;
       if (!data && !ui.ibLoading) browseItems();
       const results = data ? data.items.map((it) => {
-        const sub = [it.level ? `Lv ${it.level}` : "", it.jobs, it.stack > 1 ? `stack ${it.stack}` : ""].filter(Boolean).join("  ·  ");
+        // (Japanese page: the English name too, since some items share a Japanese name, e.g. both ケアル scrolls)
+        const sub = [it.en || "", it.level ? `Lv ${it.level}` : "", it.jobs, it.stack > 1 ? L(`stack ${it.stack}`, `スタック ${it.stack}`) : ""].filter(Boolean).join("  ·  ");
         return `<div class="item"><span class="grow"><span class="${it.blocked ? "muted" : ""}">${esc(it.name)}</span>
           ${it.rare ? '<span class="tag">Rare</span>' : ""}${it.ex ? '<span class="tag">Ex</span>' : ""}
           ${sub ? `<br><span class="muted small">${esc(sub)}</span>` : ""}</span>
-          ${it.blocked ? `<span class="muted small">${esc(it.blocked)}</span>` : `<button data-add="${it.id}" data-label="${esc(it.name)}" data-rare="${it.rare ? 1 : 0}">Add</button>`}</div>`;
+          ${it.blocked ? `<span class="muted small">${esc(it.blocked)}</span>` : `<button data-add="${it.id}" data-label="${esc(it.name)}" data-rare="${it.rare ? 1 : 0}">${L("Add", "追加")}</button>`}</div>`;
       }).join("") : "";
-      const tree = data ? `<button class="cat ${!f.cat && !f.group ? "active" : ""}" data-ibgroup="">All items <span class="muted">(${num(data.all)})</span></button>` +
+      const tree = data ? `<button class="cat ${!f.cat && !f.group ? "active" : ""}" data-ibgroup="">${L("All items", "すべてのアイテム")} <span class="muted">(${num(data.all)})</span></button>` +
         data.tree.map((g) => {
           const open = f.open[g.name];
-          return `<button class="cat ${f.group === g.name && !f.cat ? "active" : ""}" data-ibgroup="${esc(g.name)}">${g.cats.length ? (open ? "▾" : "▸") : "&nbsp;"} ${esc(g.name)} <span class="muted">(${num(g.count)})</span></button>` +
+          return `<button class="cat ${f.group === g.name && !f.cat ? "active" : ""}" data-ibgroup="${esc(g.name)}">${g.cats.length ? (open ? "▾" : "▸") : "&nbsp;"} ${esc(g.label || g.name)} <span class="muted">(${num(g.count)})</span></button>` +
             (open ? g.cats.map((c) => `<button class="cat sub ${f.cat === c.key ? "active" : ""}" data-ibcat="${esc(c.key)}">${esc(c.label)} <span class="muted">(${num(c.count)})</span></button>`).join("") : "");
         }).join("") : "";
-      const count = !data ? "Reading the item list…" : `${num(data.total)} item${data.total === 1 ? "" : "s"}${data.total > data.items.length
-        ? ` — the first ${data.items.length} shown; narrow it down with the filters` : ""}`;
-      return `<h2>Items, Gil &amp; Points</h2>
-        <div class="card"><div class="row"><label>Gil <input id="gilIn" type="number" min="0" max="999999999" style="width:150px" value="${gq ? gq.amount : s.gil}"></label>
-          <span class="muted small">Gil is carried, not stored: it lives in the inventory only (0 – 999,999,999).</span></div></div>
-        <div class="card"><h3>Points</h3>
+      const count = !data ? L("Reading the item list…", "アイテム一覧を読み込み中…")
+        : L(`${num(data.total)} item${data.total === 1 ? "" : "s"}${data.total > data.items.length ? ` — the first ${data.items.length} shown; narrow it down with the filters` : ""}`,
+          `${num(data.total)}件${data.total > data.items.length ? ` — 先頭の${data.items.length}件を表示中。条件で絞り込んでください` : ""}`);
+      return `<h2>${L("Items, Gil &amp; Points", "アイテム・ギル・ポイント")}</h2>
+        <div class="card"><div class="row"><label>${L("Gil", "ギル")} <input id="gilIn" type="number" min="0" max="999999999" style="width:150px" value="${gq ? gq.amount : s.gil}"></label>
+          <span class="muted small">${L("Gil is carried, not stored: it lives in the inventory only (0 – 999,999,999).",
+            "ギルは持ち歩くもので、預けられません。かばんにだけ入ります（0〜999,999,999）。")}</span></div></div>
+        <div class="card"><h3>${L("Points", "ポイント")}</h3>
           ${[...new Set(c.points.map((x) => x.group))].map((g) => `<h4>${esc(g)}</h4><div class="grid3">${c.points.filter((x) => x.group === g).map((x) => {
             const q = queued((r) => r.op === "set_points" && r.column === x.column);
-            return `<label>${esc(x.name)} <input type="number" min="0" max="${c.points_max}" style="width:110px" data-pt="${x.column}" value="${q ? q.amount : s.points[x.column]}">${q ? ' <span class="tag pend">pending</span>' : ""}</label>`; }).join("")}</div>`).join("")}
-          <p class="muted small">Balances the game counts and spends (0 – ${num(c.points_max)}). Spending them still goes through the game's NPCs.</p></div>
-        <div class="card"><h3>Give items</h3><div class="row">
-          <input id="itemQ" type="search" placeholder="search by name" value="${esc(f.q)}">
-          <label>Qty <input id="itemQty" type="number" min="1" value="${ui.itemQty || 1}"></label>
-          <label>to <select id="itemBag">${s.bags.map((b) => `<option value="${b.id}" ${b.id === (ui.itemBag ?? 0) ? "selected" : ""}>${esc(b.name)} (${b.size - b.used} free)</option>`).join("")}
-            <option value="delivery" ${ui.itemBag === "delivery" ? "selected" : ""}>Delivery box (as mail)</option></select></label>
-          ${ui.itemBag === "delivery" ? `<label>from <input id="itemSender" maxlength="15" style="width:120px" value="${esc(ui.sender || "Moogle")}"></label>` : ""}</div>
+            return `<label>${esc(x.name)} <input type="number" min="0" max="${c.points_max}" style="width:110px" data-pt="${x.column}" value="${q ? q.amount : s.points[x.column]}">${q ? " " + PEND() : ""}</label>`; }).join("")}</div>`).join("")}
+          <p class="muted small">${L(`Balances the game counts and spends (0 – ${num(c.points_max)}). Spending them still goes through the game's NPCs.`,
+            `ゲームでためて使う各種ポイントの残高です（0〜${num(c.points_max)}）。使うときは、これまでどおりゲーム内のNPCを通します。`)}</p></div>
+        <div class="card"><h3>${L("Give items", "アイテムを渡す")}</h3><div class="row">
+          <input id="itemQ" type="search" placeholder="${L("search by name", "名前で検索")}" value="${esc(f.q)}">
+          <label>${L("Qty", "個数")} <input id="itemQty" type="number" min="1" value="${ui.itemQty || 1}"></label>
+          <label>${L("to", "送り先")} <select id="itemBag">${s.bags.map((b) => `<option value="${b.id}" ${b.id === (ui.itemBag ?? 0) ? "selected" : ""}>${esc(b.name)}${L(` (${b.size - b.used} free)`, `（空き${b.size - b.used}）`)}</option>`).join("")}
+            <option value="delivery" ${ui.itemBag === "delivery" ? "selected" : ""}>${L("Delivery box (as mail)", "ポスト（宅配で送る）")}</option></select></label>
+          ${ui.itemBag === "delivery" ? `<label>${L("from", "差出人")} <input id="itemSender" maxlength="15" style="width:120px" value="${esc(ui.sender || "Moogle")}"></label>` : ""}</div>
           <div class="row">
-            <label>Job <select id="ibJob"><option value="0">Any</option>${c.jobs.map((j) => `<option value="${j.id}" ${f.job === j.id ? "selected" : ""}>${j.abbr}</option>`).join("")}</select></label>
-            <label>Up to level <input id="ibLvl" type="number" min="0" max="99" value="${f.max_level}"></label>
-            <button id="ibMine">My job &amp; level</button><button id="ibClear" class="ghost">Clear filters</button></div>
+            <label>${L("Job", "ジョブ")} <select id="ibJob"><option value="0">${L("Any", "すべて")}</option>${c.jobs.map((j) => `<option value="${j.id}" ${f.job === j.id ? "selected" : ""}>${esc(j.short || j.abbr)}</option>`).join("")}</select></label>
+            <label>${L("Up to level ", "レベル ")}<input id="ibLvl" type="number" min="0" max="99" value="${f.max_level}">${L("", " 以下")}</label>
+            <button id="ibMine">${L("My job &amp; level", "今のジョブとレベル")}</button><button id="ibClear" class="ghost">${L("Clear filters", "条件をクリア")}</button></div>
           <div class="row">
-            <label><input type="checkbox" id="ibRare" ${f.hide_rare ? "checked" : ""}> Hide Rare</label>
-            <label><input type="checkbox" id="ibEx" ${f.hide_ex ? "checked" : ""}> Hide Ex</label>
-            <label><input type="checkbox" id="ibGive" ${f.giveable ? "checked" : ""}> Only what can be given</label>
-            <span class="muted small">Sort</span>
-            <button data-ibsort="name" class="${f.sort === "name" ? "on" : ""}">Name</button><button data-ibsort="level" class="${f.sort === "level" ? "on" : ""}">Level</button></div>
+            <label><input type="checkbox" id="ibRare" ${f.hide_rare ? "checked" : ""}> ${L("Hide Rare", "Rareを隠す")}</label>
+            <label><input type="checkbox" id="ibEx" ${f.hide_ex ? "checked" : ""}> ${L("Hide Ex", "Exを隠す")}</label>
+            <label><input type="checkbox" id="ibGive" ${f.giveable ? "checked" : ""}> ${L("Only what can be given", "渡せるものだけ")}</label>
+            <span class="muted small">${L("Sort", "並び順")}</span>
+            <button data-ibsort="name" class="${f.sort === "name" ? "on" : ""}">${L("Name", "名前")}</button><button data-ibsort="level" class="${f.sort === "level" ? "on" : ""}">${L("Level", "レベル")}</button></div>
           <div class="browser"><div class="cats">${tree}</div>
             <div><p class="muted small" style="margin:0 0 6px">${count}</p>${results ? `<div class="list">${results}</div>` : ""}</div></div>
-          <p class="muted small">Categories are the auction house's; gear it doesn't sell is filed by its weapon skill or slot. Stacks fill up to the item's
+          <p class="muted small">${L(`Categories are the auction house's; gear it doesn't sell is filed by its weapon skill or slot. Stacks fill up to the item's
             stack size; Rare items only once per character; gear above level ${c.max_level}, currencies and linkshells can't be given.
-            Sent to the delivery box, items arrive as mail from the name you give and are taken out in the game, at any Mog House or delivery moogle.</p></div>
+            Sent to the delivery box, items arrive as mail from the name you give and are taken out in the game, at any Mog House or delivery moogle.`,
+            `分類は競売のものです。競売で扱わない装備は、武器の種類か装備部位で分けています。スタックはそのアイテムのスタック数まで重ねます。
+            Rareアイテムは1キャラクターに1つだけです。レベル${c.max_level}を超える装備、通貨、リンクシェルは渡せません。
+            ポストに送ると、指定した差出人からの宅配として届きます。ゲーム内のモグハウスや宅配のモーグリから受け取ってください。`)}</p></div>
         ${deliveryCard()}
-        <h3>Bags</h3><div class="grid2">${bags}</div>`;
+        <h3>${L("Bags", "収納")}</h3><div class="grid2">${bags}</div>`;
     },
     bind(p) {
       const s = S.state;
@@ -1026,13 +1218,15 @@ const TABS = {
         const q = queued((r) => r.op === "set_fame" && r.area === a.key);
         const lv = q ? q.level : s.fame[a.key].level;
         return `<tr><td>${esc(a.name)}</td><td><select data-fame="${a.key}">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<option ${n === lv ? "selected" : ""}>${n}</option>`).join("")}</select>
-          ${q ? '<span class="tag pend">pending</span>' : ""}</td><td class="muted">${s.fame[a.key].points} points</td></tr>`;
+          ${q ? PEND() : ""}</td><td class="muted">${L(`${s.fame[a.key].points} points`, `${s.fame[a.key].points} ポイント`)}</td></tr>`;
       }).join("");
-      return `<h2>Fame</h2>
-        <table><thead><tr><th>Area</th><th>Fame level</th><th>Now</th></tr></thead><tbody>${rows}
-        ${Object.entries(s.fame_derived).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td><td class="muted">follows from the nations</td></tr>`).join("")}</tbody></table>
-        <p class="muted small">A new level sets the area's points to the start of that level (${c.fame_points.join(", ")}).
-          Jeuno is (San d'Oria + Bastok + Windurst) ÷ 2 and Selbina/Rabao (San d'Oria + Bastok) × 2 ÷ 3, as the server works them out.</p>`;
+      return `<h2>${L("Fame", "名声")}</h2>
+        <table><thead><tr><th>${L("Area", "地域")}</th><th>${L("Fame level", "名声レベル")}</th><th>${L("Now", "現在")}</th></tr></thead><tbody>${rows}
+        ${Object.entries(s.fame_derived).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td><td class="muted">${L("follows from the nations", "三国の名声から決まる")}</td></tr>`).join("")}</tbody></table>
+        <p class="muted small">${L(`A new level sets the area's points to the start of that level (${c.fame_points.join(", ")}).
+          Jeuno is (San d'Oria + Bastok + Windurst) ÷ 2 and Selbina/Rabao (San d'Oria + Bastok) × 2 ÷ 3, as the server works them out.`,
+          `レベルを変えると、その地域のポイントはそのレベルの始まりの値になります（${c.fame_points.join("、")}）。
+          ジュノは（サンドリア＋バストゥーク＋ウィンダス）÷ 2、セルビナ・ラバオは（サンドリア＋バストゥーク）× 2 ÷ 3 で、サーバーと同じ計算です。`)}</p>`;
     },
     bind(p) {
       p.querySelectorAll("[data-fame]").forEach((sel) => sel.onchange = () => {
@@ -1056,16 +1250,22 @@ const TABS = {
       const items = list.map((q) => {
         const p = queued((r) => r.op === "set_quest" && r.log === log && r.quest === q.id);
         const cur = p ? p.status : (st[q.id] || "none");
-        return `<div class="item ${p ? "pending" : ""}"><span class="grow">${esc(q.name)} ${q.implemented ? "" : '<span class="tag" title="not scripted on this server">not scripted</span>'}</span>
-          <select data-q="${q.id}" class="st-${cur}">${["none", "active", "done"].map((v) => `<option value="${v}" ${v === cur ? "selected" : ""}>${{ none: "not started", active: "in progress", done: "complete" }[v]}</option>`).join("")}</select></div>`;
+        // the client's quest summary (Japanese only): a tooltip, and one muted line under the name
+        const info = q.info ? `<span class="info">${esc(q.info)}</span>` : "";
+        return `<div class="item ${p ? "pending" : ""}"${q.info ? ` title="${esc(q.info)}"` : ""}><span class="grow${info ? " clip" : ""}">${esc(q.name)} ${q.implemented ? ""
+          : `<span class="tag" title="${L("not scripted on this server", "このサーバーではスクリプトが未実装です")}">${L("not scripted", "未実装")}</span>`}${info}</span>
+          <select data-q="${q.id}" class="st-${cur}">${["none", "active", "done"].map((v) => `<option value="${v}" ${v === cur ? "selected" : ""}>${questStatus(v)}</option>`).join("")}</select></div>`;
       }).join("");
-      return `<h2>Quests</h2>
+      return `<h2>${L("Quests", "クエスト")}</h2>
         <div class="row"><select id="qLog">${c.quest_logs.map((l) => `<option value="${l.id}" ${l.id === log ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select>
-          <select id="qFilter">${[["all", "all"], ["done", "complete"], ["active", "in progress"], ["none", "not started"]].map(([v, t]) => `<option value="${v}" ${v === flt ? "selected" : ""}>${t}</option>`).join("")}</select>
-          <input id="qText" type="search" placeholder="search quests" value="${esc(ui.qText || "")}"><span class="muted small">${list.length} quests</span></div>
-        <p class="muted small">Quests that unlock something keep it in step: a job's unlock quest unlocks or locks the job, Limit Break quests move the level cap,
+          <select id="qFilter">${[["all", L("all", "すべて")], ["done", questStatus("done")], ["active", questStatus("active")], ["none", questStatus("none")]].map(([v, t]) => `<option value="${v}" ${v === flt ? "selected" : ""}>${t}</option>`).join("")}</select>
+          <input id="qText" type="search" placeholder="${L("search quests", "クエストを検索")}" value="${esc(ui.qText || "")}"><span class="muted small">${L(`${list.length} quests`, `${list.length}件`)}</span></div>
+        <p class="muted small">${L(`Quests that unlock something keep it in step: a job's unlock quest unlocks or locks the job, Limit Break quests move the level cap,
           the support job quests unlock support jobs, and the Mog House exit quests open the exits. A quest's own progress inside it is cleared when its flag changes.
-          Rewards other than those (items, gil, fame) are not given.</p>
+          Rewards other than those (items, gil, fame) are not given.`,
+          `何かを解放するクエストは、その解放と連動します。ジョブ取得のクエストはジョブを取得・未取得にし、限界突破クエストはレベル上限を動かし、
+          サポートジョブのクエストはサポートジョブを解放し、モグハウスの出口のクエストは出口を開きます。状態を変えると、そのクエスト内部の進行状況はリセットされます。
+          それ以外の報酬（アイテム、ギル、名声）はもらえません。`)}</p>
         <div class="list">${items}</div>`;
     },
     bind(p) {
@@ -1090,18 +1290,20 @@ const TABS = {
       const counts = {}; pool.forEach((k) => { counts[k.cat] = (counts[k.cat] || 0) + 1; });
       const list = pool.filter((k) => (!only || owned.has(k.id)) && (!cat || k.cat === cat) && (!text || k.name.toLowerCase().includes(text)));
       const shown = list.slice(0, 500);
-      return `<h2>Key Items <span class="muted small">${owned.size} owned</span></h2>
-        <div class="row"><select id="kCat"><option value="">all categories (${pool.length})</option>${c.ki_categories.filter((x) => counts[x]).map((x) => `<option ${x === cat ? "selected" : ""} value="${esc(x)}">${esc(x)} (${counts[x]})</option>`).join("")}</select>
-          <input id="kText" type="search" placeholder="search key items" value="${esc(ui.kText || "")}">
-          <label><input type="checkbox" id="kOwned" ${only ? "checked" : ""}> owned only</label>
-          <label><input type="checkbox" id="kLater" ${later ? "checked" : ""}> show later expansions</label>
-          <span class="muted small">${list.length}${list.length > shown.length ? ` (first ${shown.length} shown)` : ""}</span></div>
-        <p class="muted small">Key items are given as already seen. Categories come from the scripts that use each one (a mission, a quest, a zone's events) or its kind
-          (maps, claim slips…). Ones from expansions this world doesn't have are hidden unless shown; the server ignores what it has no use for.</p>
+      return `<h2>${L("Key Items", "だいじなもの")} <span class="muted small">${L(`${owned.size} owned`, `所持 ${owned.size}`)}</span></h2>
+        <div class="row"><select id="kCat"><option value="">${L(`all categories (${pool.length})`, `すべての分類（${pool.length}）`)}</option>${c.ki_categories.filter((x) => counts[x]).map((x) => `<option ${x === cat ? "selected" : ""} value="${esc(x)}">${esc(x)}${L(` (${counts[x]})`, `（${counts[x]}）`)}</option>`).join("")}</select>
+          <input id="kText" type="search" placeholder="${L("search key items", "だいじなものを検索")}" value="${esc(ui.kText || "")}">
+          <label><input type="checkbox" id="kOwned" ${only ? "checked" : ""}> ${L("owned only", "所持しているものだけ")}</label>
+          <label><input type="checkbox" id="kLater" ${later ? "checked" : ""}> ${L("show later expansions", "後の拡張ディスクのものも表示")}</label>
+          <span class="muted small">${list.length}${list.length > shown.length ? L(` (first ${shown.length} shown)`, `（先頭の${shown.length}件を表示）`) : ""}</span></div>
+        <p class="muted small">${L(`Key items are given as already seen. Categories come from the scripts that use each one (a mission, a quest, a zone's events) or its kind
+          (maps, claim slips…). Ones from expansions this world doesn't have are hidden unless shown; the server ignores what it has no use for.`,
+          `だいじなものは「確認済み」の状態で渡します。分類は、それを使うスクリプト（ミッション、クエスト、エリアのイベント）か種類（地図、預かり証など）によるものです。
+          このワールドにない拡張ディスクのものは、表示しない限り隠れています。サーバーは使い道のないものを無視します。`)}</p>
         <div class="list">${shown.map((k) => {
           const q = queued((r) => r.op === "key_item" && r.ki === k.id);
           const has = q ? q.on : owned.has(k.id);
-          return `<div class="item ${q ? "pending" : ""}"><input type="checkbox" data-ki="${k.id}" ${has ? "checked" : ""}><span class="grow">${esc(k.name)}</span><span class="muted small">#${k.id}</span></div>`;
+          return `<div class="item ${q ? "pending" : ""}"${k.info ? ` title="${esc(k.info)}"` : ""}><input type="checkbox" data-ki="${k.id}" ${has ? "checked" : ""}><span class="grow">${esc(k.name)}</span><span class="muted small">#${k.id}</span></div>`;
         }).join("")}</div>`;
     },
     bind(p) {
@@ -1125,15 +1327,16 @@ const TABS = {
       const current = cq ? cq.title : s.title;
       const list = c.titles.filter((t) => (!only || owned.has(t.id)) && (!text || t.name.toLowerCase().includes(text)));
       const shown = list.slice(0, 500);
-      return `<h2>Titles <span class="muted small">${owned.size} earned · showing “${esc(titleName(current) || "none")}”</span></h2>
-        <div class="row"><input id="tText" type="search" placeholder="search titles" value="${esc(ui.tText || "")}">
-          <label><input type="checkbox" id="tOwned" ${only ? "checked" : ""}> earned only</label></div>
+      return `<h2>${L("Titles", "称号")} <span class="muted small">${L(`${owned.size} earned · showing “${esc(titleName(current) || "none")}”`,
+        `獲得 ${owned.size} · 表示中「${esc(titleName(current) || "なし")}」`)}</span></h2>
+        <div class="row"><input id="tText" type="search" placeholder="${L("search titles", "称号を検索")}" value="${esc(ui.tText || "")}">
+          <label><input type="checkbox" id="tOwned" ${only ? "checked" : ""}> ${L("earned only", "獲得済みだけ")}</label></div>
         <div class="list">${shown.map((t) => {
           const q = queued((r) => r.op === "title" && !r.current && r.title === t.id);
           const has = owned.has(t.id) || !!q || current === t.id;
           return `<div class="item ${q ? "pending" : ""}"><span class="grow">${esc(t.name)}</span>
-            ${has ? '<span class="muted small">earned</span>' : `<button data-earn="${t.id}">Earn</button>`}
-            <button data-show="${t.id}" ${current === t.id ? "disabled" : ""}>Show</button></div>`;
+            ${has ? `<span class="muted small">${L("earned", "獲得済み")}</span>` : `<button data-earn="${t.id}">${L("Earn", "獲得")}</button>`}
+            <button data-show="${t.id}" ${current === t.id ? "disabled" : ""}>${L("Show", "表示")}</button></div>`;
         }).join("")}</div>`;
     },
     bind(p) {
@@ -1147,11 +1350,13 @@ const TABS = {
   backups: {
     html() {
       const s = S.state;
-      return `<h2>Backups of ${esc(s.name)}</h2>
-        <p class="muted small">Every Apply writes one first, in the launcher's own format (folder: ${esc(S.status.backup_dir)}).
-          Restoring puts the whole character back as it was then; it needs the world stopped.</p>
-        ${s.backups.length ? `<div class="list">${s.backups.map((f) => `<div class="item"><span class="grow">${esc(f)}</span><button data-restore="${esc(f)}" class="danger">Restore</button></div>`).join("")}</div>`
-          : '<p class="muted">No backups yet.</p>'}
+      return `<h2>${L(`Backups of ${esc(s.name)}`, `${esc(s.name)}のバックアップ`)}</h2>
+        <p class="muted small">${L(`Every Apply writes one first, in the launcher's own format (folder: ${esc(S.status.backup_dir)}).
+          Restoring puts the whole character back as it was then; it needs the world stopped.`,
+          `書き込むたびに、先にランチャーと同じ形式で1つ作ります（フォルダー：${esc(S.status.backup_dir)}）。
+          復元すると、キャラクター全体がその時点の状態に戻ります。復元にはワールドの停止が必要です。`)}</p>
+        ${s.backups.length ? `<div class="list">${s.backups.map((f) => `<div class="item"><span class="grow">${esc(f)}</span><button data-restore="${esc(f)}" class="danger">${L("Restore", "復元")}</button></div>`).join("")}</div>`
+          : `<p class="muted">${L("No backups yet.", "バックアップはまだありません。")}</p>`}
         ${updateCard()}`;
     },
     bind(p) {
@@ -1161,8 +1366,9 @@ const TABS = {
       };
       $("#updCheck", p).onclick = () => { S.updateLater = false; checkUpdate(true); };
       p.querySelectorAll("[data-restore]").forEach((b) => b.onclick = async () => {
-        if (!await ask(`Put ${S.state.name} back exactly as saved in ${b.dataset.restore}? Everything since then is replaced.`, "Restore")) return;
-        try { await api("/api/restore", { charid: S.charid, file: b.dataset.restore }); banner(`Restored from ${esc(b.dataset.restore)}.`, "ok"); S.queue = []; await loadChars(); await loadState(); queueChanged(); }
+        if (!await ask(L(`Put ${S.state.name} back exactly as saved in ${b.dataset.restore}? Everything since then is replaced.`,
+          `${S.state.name}を ${b.dataset.restore} に保存された状態にそのまま戻しますか？それ以降の変更はすべて置き換わります。`), L("Restore", "復元"))) return;
+        try { await api("/api/restore", { charid: S.charid, file: b.dataset.restore }); banner(L(`Restored from ${esc(b.dataset.restore)}.`, `${esc(b.dataset.restore)} から復元しました。`), "ok"); S.queue = []; await loadChars(); await loadState(); queueChanged(); }
         catch (e) { banner(esc(e.message), "bad"); }
       });
     },
@@ -1170,40 +1376,55 @@ const TABS = {
   ingame: {
     html() {
       const g = S.ui.ingame;
-      if (S.ui.igError) return `<h2>In-game add-on</h2><div class="error">${esc(S.ui.igError)}</div>`;
-      if (!g) { loadIngame(); return '<h2>In-game add-on</h2><p class="muted">Looking in the XI Forever Offline folder…</p>'; }
-      const v = (x) => x ? `v${esc(x)}` : '<span class="muted">not installed</span>';
+      const h2 = `<h2>${L("In-game add-on", "ゲーム内アドオン")}</h2>`;
+      if (S.ui.igError) return `${h2}<div class="error">${esc(S.ui.igError)}</div>`;
+      if (!g) { loadIngame(); return `${h2}<p class="muted">${L("Looking in the XI Forever Offline folder…", "XI Forever Offline のフォルダーを確認中…")}</p>`; }
+      const v = (x) => x ? `v${esc(x)}` : `<span class="muted">${L("not installed", "未インストール")}</span>`;
       const installed = g.installed.server || g.installed.addon;
-      const label = !installed ? "Install the add-on" : g.current ? "Install again" : `Update to v${esc(g.bundled.addon)}`;
+      const label = !installed ? L("Install the add-on", "アドオンをインストール") : g.current ? L("Install again", "もう一度インストール")
+        : L(`Update to v${esc(g.bundled.addon)}`, `v${esc(g.bundled.addon)} に更新`);
       const after = [
-        g.map_running ? "<b>Restart the world</b>: STOP in the launcher, then PLAY. The world loads the server half only when it starts."
-          : "<b>Start the world</b> with PLAY in the launcher. It loads the server half when it starts.",
-        g.autoload ? "<b>The add-on loads by itself</b> when the game starts, and says so in the chat log. Game already open? Type <code>/addon load xifedit</code> once (<code>/addon reload xifedit</code> after an update)."
-          : "<b>Load the add-on</b>: in the game, type <code>/addon load xifedit</code>. You'll need to do that each time the game starts; tick \"Load it with the game\" and press the button again to have it load by itself.",
-        "<b>Type <code>/xifedit</code></b> in the chat line to open the editor window. The same command closes it.",
+        g.map_running ? L("<b>Restart the world</b>: STOP in the launcher, then PLAY. The world loads the server half only when it starts.",
+          "<b>ワールドを再起動します</b>：ランチャーで STOP してから PLAY を押してください。サーバー側は、ワールドの起動時にだけ読み込まれます。")
+          : L("<b>Start the world</b> with PLAY in the launcher. It loads the server half when it starts.",
+            "ランチャーの PLAY で<b>ワールドを起動します</b>。サーバー側は起動時に読み込まれます。"),
+        g.autoload ? L("<b>The add-on loads by itself</b> when the game starts, and says so in the chat log. Game already open? Type <code>/addon load xifedit</code> once (<code>/addon reload xifedit</code> after an update).",
+          "ゲームを起動すると<b>アドオンが自動で読み込まれ</b>、チャットログにそう表示されます。すでにゲームを開いているときは、<code>/addon load xifedit</code> と1回入力してください（更新後は <code>/addon reload xifedit</code>）。")
+          : L("<b>Load the add-on</b>: in the game, type <code>/addon load xifedit</code>. You'll need to do that each time the game starts; tick \"Load it with the game\" and press the button again to have it load by itself.",
+            "<b>アドオンを読み込みます</b>：ゲーム内で <code>/addon load xifedit</code> と入力してください。ゲームを起動するたびに必要です。自動で読み込ませるには「ゲームと一緒に読み込む」にチェックを入れて、もう一度ボタンを押してください。"),
+        L("<b>Type <code>/xifedit</code></b> in the chat line to open the editor window. The same command closes it.",
+          "チャット欄に<b><code>/xifedit</code> と入力</b>すると、エディターのウィンドウが開きます。同じコマンドで閉じます。"),
       ];
-      return `<h2>In-game add-on</h2>
-        <p>The same editor inside the game: an Ashita window (<code>/xifedit</code>) with its own tabs, that changes your character
-          while you play. It talks only to a world running on this PC.</p>
-        ${g.kit_ok ? "" : `<div class="error">No XI Forever Offline found at ${esc(S.status.kit)}: it needs its Ashita and server folders.</div>`}
-        <div class="card"><h3>What's installed</h3>
+      return `${h2}
+        <p>${L(`The same editor inside the game: an Ashita window (<code>/xifedit</code>) with its own tabs, that changes your character
+          while you play. It talks only to a world running on this PC.`,
+          `同じエディターをゲームの中で使えます。Ashita のウィンドウ（<code>/xifedit</code>）に専用のタブがあり、プレイしながらキャラクターを変更できます。
+          通信するのは、このPCで動いているワールドだけです。`)}</p>
+        ${g.kit_ok ? "" : `<div class="error">${L(`No XI Forever Offline found at ${esc(S.status.kit)}: it needs its Ashita and server folders.`,
+          `${esc(S.status.kit)} に XI Forever Offline が見つかりません。Ashita と server のフォルダーが必要です。`)}</div>`}
+        <div class="card"><h3>${L("What's installed", "インストール状況")}</h3>
           <div class="kv">
-            <span>Server module <span class="muted small">(the world's half)</span></span><span>${v(g.installed.server)}</span>
-            <span>Ashita add-on <span class="muted small">(the game's half)</span></span><span>${v(g.installed.addon)}</span>
-            <span>Loads with the game</span><span>${g.autoload == null ? '<span class="muted">no startup script found</span>' : g.autoload ? "yes" : "no"}</span>
-            <span>This app carries</span><span>v${esc(g.bundled.addon || "?")}</span>
+            <span>${L(`Server module <span class="muted small">(the world's half)</span>`, `サーバーモジュール <span class="muted small">（ワールド側）</span>`)}</span><span>${v(g.installed.server)}</span>
+            <span>${L(`Ashita add-on <span class="muted small">(the game's half)</span>`, `Ashita アドオン <span class="muted small">（ゲーム側）</span>`)}</span><span>${v(g.installed.addon)}</span>
+            <span>${L("Loads with the game", "ゲームと一緒に読み込む")}</span><span>${g.autoload == null ? `<span class="muted">${L("no startup script found", "起動スクリプトが見つかりません")}</span>` : g.autoload ? L("yes", "はい") : L("no", "いいえ")}</span>
+            <span>${L("This app carries", "このアプリに同梱")}</span><span>v${esc(g.bundled.addon || "?")}</span>
           </div>
           <div class="row">
             <button id="igInstall" class="primary" ${g.kit_ok ? "" : "disabled"}>${label}</button>
-            <label><input type="checkbox" id="igAuto" ${S.ui.igAuto !== false ? "checked" : ""}> Load it with the game</label>
-            ${installed ? '<button id="igRemove" class="danger">Remove</button>' : ""}
+            <label><input type="checkbox" id="igAuto" ${S.ui.igAuto !== false ? "checked" : ""}> ${L("Load it with the game", "ゲームと一緒に読み込む")}</label>
+            ${installed ? `<button id="igRemove" class="danger">${L("Remove", "削除")}</button>` : ""}
           </div>
-          <p class="muted small">Puts <code>${esc(g.server_file)}</code> and <code>${esc(g.addon_folder)}</code> in place${g.script ? `, and with
+          <p class="muted small">${L(`Puts <code>${esc(g.server_file)}</code> and <code>${esc(g.addon_folder)}</code> in place${g.script ? `, and with
             "Load it with the game" one line, <code>/addon load xifedit</code>, in Ashita's startup script (${esc(g.script)}); the launcher's Addons tab
-            shows it as on and can turn it off` : ""}. Nothing else changes.</p></div>
-        ${installed ? `<div class="card"><h3>Opening it in the game</h3><ol class="steps">${after.map((x) => `<li>${x}</li>`).join("")}</ol></div>` : ""}
-        <p class="muted small">By hand instead: copy <code>ingame\\server\\xifedit.lua</code> into <code>server\\modules\\custom\\late\\</code> and the
-          <code>ingame\\addon\\xifedit</code> folder into <code>Ashita\\addons\\</code>, restart the world, then <code>/addon load xifedit</code> in the game.</p>`;
+            shows it as on and can turn it off` : ""}. Nothing else changes.`,
+            `<code>${esc(g.server_file)}</code> と <code>${esc(g.addon_folder)}</code> を配置します。${g.script ? `「ゲームと一緒に読み込む」がオンなら、
+            Ashita の起動スクリプト（${esc(g.script)}）に <code>/addon load xifedit</code> の1行を加えます。ランチャーの Addons タブではオンと表示され、そこからオフにもできます。` : ""}
+            それ以外は何も変えません。`)}</p></div>
+        ${installed ? `<div class="card"><h3>${L("Opening it in the game", "ゲーム内での開き方")}</h3><ol class="steps">${after.map((x) => `<li>${x}</li>`).join("")}</ol></div>` : ""}
+        <p class="muted small">${L(`By hand instead: copy <code>ingame\\server\\xifedit.lua</code> into <code>server\\modules\\custom\\late\\</code> and the
+          <code>ingame\\addon\\xifedit</code> folder into <code>Ashita\\addons\\</code>, restart the world, then <code>/addon load xifedit</code> in the game.`,
+          `手作業で入れる場合：<code>ingame\\server\\xifedit.lua</code> を <code>server\\modules\\custom\\late\\</code> に、
+          <code>ingame\\addon\\xifedit</code> フォルダーを <code>Ashita\\addons\\</code> にコピーし、ワールドを再起動してから、ゲーム内で <code>/addon load xifedit</code> と入力してください。`)}</p>`;
     },
     bind(p) {
       const run = async (body, done) => {
@@ -1213,11 +1434,14 @@ const TABS = {
       };
       $("#igAuto", p) && ($("#igAuto", p).onchange = (e) => { S.ui.igAuto = e.target.checked; });
       $("#igInstall", p) && ($("#igInstall", p).onclick = () => run({ action: "install", autoload: S.ui.igAuto !== false },
-        (S.ui.ingame.map_running ? "Installed. Restart the world (STOP, then PLAY), then type <b>/xifedit</b> in the game."
-          : "Installed. Start the world, then type <b>/xifedit</b> in the game.") + " The steps are under \"Opening it in the game\"."));
+        (S.ui.ingame.map_running ? L("Installed. Restart the world (STOP, then PLAY), then type <b>/xifedit</b> in the game.",
+          "インストールしました。ワールドを再起動（STOP してから PLAY）して、ゲーム内で <b>/xifedit</b> と入力してください。")
+          : L("Installed. Start the world, then type <b>/xifedit</b> in the game.", "インストールしました。ワールドを起動して、ゲーム内で <b>/xifedit</b> と入力してください。"))
+        + L(" The steps are under \"Opening it in the game\".", "手順は「ゲーム内での開き方」にあります。")));
       $("#igRemove", p) && ($("#igRemove", p).onclick = async () => {
-        if (!await ask("Take the in-game add-on out of the XI Forever Offline folder (both halves and its startup line)?", "Remove")) return;
-        run({ action: "uninstall" }, "Removed. The world drops the server half when it next starts.");
+        if (!await ask(L("Take the in-game add-on out of the XI Forever Offline folder (both halves and its startup line)?",
+          "ゲーム内アドオンを XI Forever Offline のフォルダーから取り除きますか？（サーバー側とゲーム側の両方と、起動スクリプトの1行）"), L("Remove", "削除"))) return;
+        run({ action: "uninstall" }, L("Removed. The world drops the server half when it next starts.", "削除しました。サーバー側は、次にワールドを起動したときに外れます。"));
       });
     },
   },
@@ -1239,6 +1463,7 @@ function showTab(tab) {
   render();
 }
 document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => showTab(b.dataset.tab));
+document.querySelectorAll("#langPick [data-lang]").forEach((b) => b.onclick = () => setLang(b.dataset.lang));
 $("#applyBtn").onclick = apply;
 $("#clearBtn").onclick = () => { S.queue = []; S.bypass = []; queueChanged(); };
 setInterval(() => loadStatus().then(() => { if (S.queue.length) schedulePlan(); }).catch(() => {}), 15000);

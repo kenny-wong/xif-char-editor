@@ -56,6 +56,11 @@ def pretty_zone(name):
 
 
 # ----------------------------------------------------------------- weapon skills
+def weapon_skills(scripts):
+    """{WS_NAME: weapon skill id} from enum/weaponskill.codegen.lua (the id the client's names go by)."""
+    return enum_block(_read(os.path.join(scripts, "enum", "weaponskill.codegen.lua")), "xi.weaponskill")
+
+
 def weapon_skill_quests(scripts, quest_ids):
     """[(ws unlock id, WS_NAME, (log, quest id))] for every quest whose script teaches a weapon skill by name
     (player:addLearnedWeaponskill(xi.wsUnlock.X)). The Mythic ones go through a shared helper: they came with
@@ -76,17 +81,17 @@ def weapon_skill_quests(scripts, quest_ids):
 
 # ----------------------------------------------------------------- warps
 def home_points(scripts, zone_ids):
-    """[(index, name, zone era)] from globals/homepoint.lua."""
+    """[(index, name, zone era, zone id)] from globals/homepoint.lua."""
     out = []
     for m in re.finditer(r"^\s*\[\s*(\d+)\]\s*=\s*\{.*?xi\.zone\.([A-Z0-9_]+)\s*\}\s*\}\s*,\s*--\s*([^(\n]+)",
                          _read(os.path.join(scripts, "globals", "homepoint.lua")), re.M):
         zone = m.group(2)
-        out.append((int(m.group(1)), m.group(3).strip(), zone_era(zone, zone_ids.get(zone, 0))))
+        out.append((int(m.group(1)), m.group(3).strip(), zone_era(zone, zone_ids.get(zone, 0)), zone_ids.get(zone)))
     return sorted(out)
 
 
 def survival_guides(scripts, zone_ids):
-    """[(set, bit, name, zone era)] from globals/teleports/survival_guide_map.lua (hasTeleport(SURVIVAL, bit, set):
+    """[(set, bit, name, zone era, zone id)] from globals/teleports/survival_guide_map.lua (hasTeleport(SURVIVAL, bit, set):
     bit = groupIndex - 1, set = group - 1)."""
     out = []
     text = _read(os.path.join(scripts, "globals", "teleports", "survival_guide_map.lua"))
@@ -97,7 +102,7 @@ def survival_guides(scripts, zone_ids):
         if zone and group and index:
             name = zone.group(1)
             out.append((int(group.group(1)) - 1, int(index.group(1)) - 1, pretty_zone(name),
-                        zone_era(name, zone_ids.get(name, 0))))
+                        zone_era(name, zone_ids.get(name, 0)), zone_ids.get(name)))
     return sorted(set(out))
 
 

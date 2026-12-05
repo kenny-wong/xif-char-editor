@@ -8,7 +8,15 @@ import copy
 import re
 import time
 
+from . import i18n
 from . import rules as R
+
+# a quest's status as the log lines say it
+STATUS_WORDS = {"done": "complete", "none": "not started", "active": "in progress"}
+STATUS_WORDS_JA = {"done": "完了", "none": "未受注", "active": "進行中"}
+# equipment slots (R.EQUIP_SLOTS) as the Japanese game's equipment menu names them
+EQUIP_SLOTS_JA = ("メイン", "サブ", "レンジ", "矢弾", "頭", "胴", "両手", "両脚", "両足", "首", "腰", "左耳", "右耳", "左指",
+                  "右指", "背")
 
 
 class EditError(Exception):
@@ -58,6 +66,8 @@ class Catalog:
                 "jobs": None if row[6] is None else int(row[6])}
 
     def search_items(self, conn, text, limit=60):
+        if i18n.is_ja():
+            return self._search_names(conn, text, limit)
         cur = conn.cursor()
         like = "%" + str(text).strip().lower().replace(" ", "_").replace("%", "").replace("'", "") + "%"
         cur.execute("SELECT b.itemid, b.name, b.stackSize, b.flags, b.type, e.level FROM item_basic b "
@@ -73,6 +83,34 @@ class Catalog:
         conn.rollback()
         return out
 
+    def _search_names(self, conn, text, limit):
+        """search_items in Japanese: every item in memory, each word found in the English or the Japanese name (folded,
+        so ひらがな finds カタカナ), shortest names first."""
+        data = self.browser(conn)
+        names = self._local_names(data)
+        words = i18n.fold(text).split()
+        found = [it for it in data["items"] if all(w in names[it["id"]][1] for w in words)]
+        found.sort(key=lambda it: (len(names[it["id"]][0]), names[it["id"]][2]))
+        return [{"id": it["id"], "name": names[it["id"]][0], "stack": it["stack"], "rare": it["rare"], "ex": it["ex"],
+                 "level": it["level"] or None, "blocked": self._refusal(it)} for it in found[:int(limit)]]
+
+    def _local_names(self, data):
+        """{item id: (name shown, text a search looks in, sort key)} in the editor's language, made once per language
+        (and per client): the Japanese name with the English one, both folded."""
+        key = (i18n.lang(), id(i18n.client()))
+        cache = data.setdefault("names", {})
+        if key not in cache:
+            out = {}
+            for it in data["items"]:
+                shown = R.item_name(it["id"], it["name"])
+                folded = i18n.fold(shown)
+                out[it["id"]] = (shown, f"{i18n.fold(it['name'])}\n{folded}", folded)
+            cache[key] = out
+        return cache[key]
+
+    def _refusal(self, it):
+        """item_refusal of a browser item, in the editor's language."""
+        return item_refusal(self.rules, {"id": it["id"], "flags": it["flags"], "type": it["type"], "level": it["level"] or None})
 
     # -- the item browser: every item of the world, filed under the auction house's menus --
     def browser(self, conn):
@@ -89,19 +127,29 @@ class Catalog:
                 items.append({
                     "id": int(itemid), "name": pretty, "lower": pretty.lower(), "stack": max(1, int(stack or 1)),
                     "rare": bool(flags & R.ITEM_FLAG_RARE), "ex": bool(flags & R.ITEM_FLAG_EX), "level": level,
-                    "jobs": int(jobs or 0),
+                    "jobs": int(jobs or 0), "flags": flags, "type": int(typ or 0),
                     "cat": item_category(names, int(ah or 0), int(slots or 0), int(skill or 0), int(shield or 0)),
                     "blocked": item_refusal(self.rules, {"id": int(itemid), "flags": flags, "type": int(typ or 0),
                                                          "level": level or None})})
             conn.rollback()
-            self._browser = {"items": items, "tree": item_tree(items)}
+            self._browser = {"items": items, "trees": {}}
         return self._browser
+
+    def _tree(self, data):
+        """The menu tree with its labels in the editor's language (made once per language)."""
+        key = (i18n.lang(), id(i18n.client()))
+        if key not in data["trees"]:
+            data["trees"][key] = item_tree(data["items"])
+        return data["trees"][key]
 
     def browse_items(self, conn, f, limit=250):
         """The items a browser filter shows: f has cat, group, q, job (1-22), max_level, hide_rare, hide_ex, giveable
         and sort ("name" or "level"). Returns the first `limit`, the count and the category tree."""
         data = self.browser(conn)
-        words = str(f.get("q") or "").lower().split()
+        # in Japanese a word is looked for in the Japanese and the English name, both folded; English as before
+        ja = i18n.is_ja()
+        names = self._local_names(data) if ja else None
+        words = (i18n.fold(f.get("q") or "") if ja else str(f.get("q") or "").lower()).split()
         cat, group = f.get("cat") or None, f.get("group") or None
         job = int(f.get("job") or 0)
         job_bit = 1 << (job - 1) if job > 0 else 0
@@ -120,17 +168,20 @@ class Catalog:
                 continue
             if (hide_rare and it["rare"]) or (hide_ex and it["ex"]) or (giveable and it["blocked"]):
                 continue
-            if any(w not in it["lower"] for w in words):
+            if any(w not in (names[it["id"]][1] if ja else it["lower"]) for w in words):
                 continue
             out.append(it)
+        name_key = (lambda it: names[it["id"]][2]) if ja else (lambda it: it["lower"])    # the name shown
         if f.get("sort") == "level":
-            out.sort(key=lambda it: (it["level"], it["lower"]))
+            out.sort(key=lambda it: (it["level"], name_key(it)))
         else:
-            out.sort(key=lambda it: it["lower"])
+            out.sort(key=name_key)
         era_jobs = [j for j in range(1, len(R.JOBS) + 1) if self.rules.job_in_era(j)]
         shown = [{k: it[k] for k in ("id", "name", "stack", "rare", "ex", "level", "blocked")} |
-                 {"jobs": jobs_text(it["jobs"], era_jobs)} for it in out[:limit]]
-        return {"total": len(out), "all": len(data["items"]), "items": shown, "tree": data["tree"]}
+                 {"jobs": jobs_text(it["jobs"], era_jobs), "blocked": it["blocked"] and self._refusal(it)} |
+                 ({"name": names[it["id"]][0], "en": it["name"]} if ja and names[it["id"]][0] != it["name"] else {})
+                 for it in out[:limit]]
+        return {"total": len(out), "all": len(data["items"]), "items": shown, "tree": self._tree(data)}
 
 
 # where gear goes when the auction house doesn't sell it: by weapon skill, then by equipment slot
@@ -160,41 +211,56 @@ def item_category(names, ah, slots, skill, shield):
     return OTHER_CAT
 
 
+def _menu_label(rest, en=False):
+    """'Ammo&Misc->Grips' as the page shows it: 'Ammo & Misc: Grips' (or '矢弾・その他：グリップ' in Japanese)."""
+    if en:
+        return rest.replace("->", ": ").replace("&", " & ")
+    return i18n.L(": ", "：").join(i18n.ah_part(p).replace("&", " & ") for p in rest.split("->"))
+
+
 def item_tree(items):
-    """The menus with their counts: [{name, count, cats: [{key, label, count}]}], in the auction house's order."""
+    """The menus with their counts: [{name, label, count, cats: [{key, label, count}]}], in the auction house's order.
+    A group's name and a category's key are the English menu names the browser's filters go by (group, cat); label is
+    what the page shows, in the editor's language. Categories stay in the order of their English labels."""
     groups = {}
     for it in items:
         top, _, rest = it["cat"].partition("->")
-        g = groups.setdefault(top, {"name": top, "count": 0, "cats": {}})
+        g = groups.setdefault(top, {"name": top, "label": i18n.ah_part(top), "count": 0, "cats": {}})
         g["count"] += 1
         if rest:
-            c = g["cats"].setdefault(it["cat"], {"key": it["cat"], "label": rest.replace("->", ": ").replace("&", " & "),
-                                                 "count": 0})
+            c = g["cats"].setdefault(it["cat"], {"key": it["cat"], "label": _menu_label(rest), "count": 0})
             c["count"] += 1
     rank = {n: i for i, n in enumerate(GROUP_ORDER)}
     out = sorted(groups.values(), key=lambda g: (rank.get(g["name"], 99), g["name"]))
-    return [{**g, "cats": sorted(g["cats"].values(), key=lambda c: c["label"])} for g in out]
+    return [{**g, "cats": sorted(g["cats"].values(), key=lambda c: _menu_label(c["key"].partition("->")[2], en=True))}
+            for g in out]
 
 
 def jobs_text(mask, era_jobs):
-    """"All jobs", "12 jobs" or "WAR PLD DRK" for an equipment jobs mask (bit 0 = WAR)."""
+    """"All jobs", "12 jobs" or "WAR PLD DRK" for an equipment jobs mask (bit 0 = WAR); 全ジョブ, 12ジョブ or 戦 ナ 暗."""
     if not mask:
         return ""
-    held = [R.JOBS[j - 1] for j in era_jobs if mask & (1 << (j - 1))]
+    held = [R.job_short(j) for j in era_jobs if mask & (1 << (j - 1))]
     if len(held) == len(era_jobs):
-        return "All jobs"
-    return f"{len(held)} jobs" if len(held) > 6 else " ".join(held)
+        return i18n.L("All jobs", "全ジョブ")
+    return i18n.L(f"{len(held)} jobs", f"{len(held)}ジョブ") if len(held) > 6 else " ".join(held)
 
 
 def item_refusal(rules, item):
     """Why an item can't be given (None = it can)."""
     if item["id"] == R.GIL_ITEM or item["type"] == R.ITEM_TYPE_CURRENCY:
-        return "currency: use the gil field"
+        return i18n.L("currency: use the gil field", "通貨です（ギルの欄で設定してください）")
     if item["id"] in R.LINKSHELL_ITEMS or item["flags"] & R.ITEM_FLAG_LINKSHELL:
-        return "linkshells are made in the game"
+        return i18n.L("linkshells are made in the game", "リンクシェルはゲーム内で作るものです")
     if item["level"] is not None and item["level"] > rules.max_level:
-        return f"level {item['level']} gear is above this world's level cap ({rules.max_level})"
+        return i18n.L(f"level {item['level']} gear is above this world's level cap ({rules.max_level})",
+                      f"レベル{item['level']}の装備で、このワールドのレベル上限（{rules.max_level}）を超えています")
     return None
+
+
+def _is_currency(item):
+    """The first of item_refusal's reasons (gil or a currency), whatever the language."""
+    return item["id"] == R.GIL_ITEM or item["type"] == R.ITEM_TYPE_CURRENCY
 
 
 # ----------------------------------------------------------------- the character
@@ -215,7 +281,7 @@ class Character:
                     (int(charid),))
         row = cur.fetchone()
         if row is None:
-            raise EditError(f"There is no character {charid}.")
+            raise EditError(i18n.L(f"There is no character {charid}.", f"キャラクター {charid} は存在しません。"))
         c.charid, c.accid, c.name, c.nation = int(row[0]), int(row[1]), str(row[2]), int(row[3])
         c.quests = bytearray(bytes(row[4] or b"").ljust(R.QUEST_LOGS * 64, b"\0"))
         c.keyitems = bytearray(bytes(row[5] or b"").ljust(R.KEY_TABLES * 128, b"\0"))
@@ -225,7 +291,8 @@ class Character:
         cur.execute(f"SELECT unlocked, genkai, {', '.join(JOB_COLS)} FROM char_jobs WHERE charid = ?", (c.charid,))
         row = cur.fetchone()
         if row is None:
-            raise EditError(f"{c.name} has no job record yet: log in with it once, then log out.")
+            raise EditError(i18n.L(f"{c.name} has no job record yet: log in with it once, then log out.",
+                                   f"{c.name}にはまだジョブのデータがありません。一度ログインしてから、ログアウトしてください。"))
         c.unlocked, c.genkai = int(row[0]), int(row[1])
         c.levels = {j: int(row[1 + j] or 0) for j in range(1, len(R.JOBS) + 1)}
 
@@ -461,7 +528,7 @@ class Editor:
         if ok:
             return
         if req in self.bypass:
-            self._say("bypass", f"Requirement bypassed: {label}", req=req)
+            self._say("bypass", i18n.L(f"Requirement bypassed: {label}", f"条件を無視：{label}"), req=req)
             return
         raise RequirementError(refusal, req, label)
 
@@ -487,15 +554,18 @@ class Editor:
         try:
             job = int(job) if str(job).isdigit() else R.JOBS.index(str(job).upper()) + 1
         except ValueError:
-            raise EditError(f"Unknown job {job}.")
+            raise EditError(i18n.L(f"Unknown job {job}.", f"不明なジョブです：{job}"))
         if not self.rules.job_in_era(job):
-            raise EditError(f"{R.JOBS[job - 1] if 1 <= job <= len(R.JOBS) else job} is not in this world's era.")
+            valid = 1 <= job <= len(R.JOBS)
+            raise EditError(i18n.L(f"{R.job_short(job) if valid else job} is not in this world's era.",
+                                   f"{R.job_name(job) if valid else job}はこのワールドの時代設定にはありません。"))
         return job
 
     def _quest_id(self, logkey, name):
         q = self.rules.quest(logkey, name)
         if q is None:
-            raise EditError(f"This server has no quest {logkey}.{name}.")
+            raise EditError(i18n.L(f"This server has no quest {logkey}.{name}.",
+                                   f"このサーバーにはクエスト {logkey}.{name} がありません。"))
         return q
 
     def _quest_name(self, log, qid):
@@ -503,17 +573,16 @@ class Editor:
 
     @staticmethod
     def _quest_name_static(rules, log, qid):
-        for i, name, _impl in rules.quests.get(log, []):
-            if i == qid:
-                return R.pretty(name)
-        return f"quest {log}/{qid}"
+        """A quest's name in the editor's language ("quest <log>/<id>" if the server doesn't have it)."""
+        return rules.quest_name(log, qid)
 
     def _flag(self, logkey, name, status, why=""):
+        """Flags a quest the edit needs; why: the reason, already in the editor's language (" (...)" / "（...）")."""
         log, qid = self._quest_id(logkey, name)
         if self.c.quest_status(log, qid) != status:
             self.c.set_quest_bits(log, qid, status)
-            word = {"done": "complete", "none": "not started", "active": "in progress"}[status]
-            self.auto(f"Quest '{self._quest_name(log, qid)}' flagged {word}{why}.")
+            self.auto(i18n.L(f"Quest '{self._quest_name(log, qid)}' flagged {STATUS_WORDS[status]}{why}.",
+                             f"クエスト「{self._quest_name(log, qid)}」を{STATUS_WORDS_JA[status]}にする{why}"))
             self._mog_exit(log, qid)
 
     def _mog_exit(self, log, qid):
@@ -523,19 +592,21 @@ class Editor:
                 new = (self.c.mhflag | bit) if done else (self.c.mhflag & ~bit)
                 if new != self.c.mhflag:
                     self.c.mhflag = new
-                    self.auto(f"Mog House exit {'opened' if done else 'closed'} (it comes with that quest).")
+                    self.auto(i18n.L(f"Mog House exit {'opened' if done else 'closed'} (it comes with that quest).",
+                                     f"モグハウスの出口を{'開放' if done else '閉鎖'}（このクエストで開放されるもの）"))
 
     def _ki(self, name, on, why=""):
         ki = self.rules.key_items.get(name)
         if ki is not None and self.c.has_key_item(ki) != on:
             self.c.set_key_item(ki, on)
-            self.auto(f"Key item '{R.pretty(name)}' {'given' if on else 'taken away'}{why}.")
+            self.auto(i18n.L(f"Key item '{R.pretty(name)}' {'given' if on else 'taken away'}{why}.",
+                             f"だいじなもの「{self.rules.key_item_name(ki)}」を{'入手' if on else '削除'}{why}"))
 
     def _title(self, name, why=""):
         t = self.rules.titles.get(name)
         if t is not None and not self.c.has_title(t):
             self.c.set_title_bit(t)
-            self.auto(f"Title '{R.pretty(name)}' earned{why}.")
+            self.auto(i18n.L(f"Title '{R.pretty(name)}' earned{why}.", f"称号「{self.rules.title_name(t)}」を獲得{why}"))
 
     def _top_level(self, exclude=()):
         return max([lvl for j, lvl in self.c.levels.items() if j not in exclude and self.c.job_unlocked(j) or
@@ -555,40 +626,48 @@ class Editor:
             return
         need = self.rules.advanced_job_level
         self._need_level(f"adv_job:{R.JOBS[job - 1]}", need,
-                         f"Unlocking {R.JOBS[job - 1]} needs another job at level {need} first (its quest can't be "
-                         f"started before then). Raise a job to {need} in this batch, or bypass the requirement.",
-                         f"{R.JOBS[job - 1]}'s unlock quest needs another job at level {need}.", exclude=(job,))
+                         i18n.L(f"Unlocking {R.job_short(job)} needs another job at level {need} first (its quest can't be "
+                                f"started before then). Raise a job to {need} in this batch, or bypass the requirement.",
+                                f"{R.job_name(job)}を取得するには、先にほかのジョブをレベル{need}にする必要があります（それまでは"
+                                f"取得クエストを受けられません）。この変更予定の中でジョブをレベル{need}に上げるか、条件を無視してください。"),
+                         i18n.L(f"{R.job_short(job)}'s unlock quest needs another job at level {need}.",
+                                f"{R.job_name(job)}の取得クエストには、ほかのジョブがレベル{need}必要です。"), exclude=(job,))
         c.unlocked |= 1 << job
         if c.levels[job] < 1:
             c.levels[job] = 1
-        self.auto(f"{R.JOB_NAMES[job - 1]} unlocked{why}.")
+        self.auto(i18n.L(f"{R.job_name(job)} unlocked{why}.", f"{R.job_name(job)}を取得{why}"))
         logkey, quest, ki, title, spell = R.JOB_UNLOCK[job]
-        self._flag(logkey, quest, "done", " (it unlocks the job)")
-        self._ki(ki, True, " (job unlock reward)")
-        self._title(title, " (job unlock reward)")
+        self._flag(logkey, quest, "done", i18n.L(" (it unlocks the job)", "（ジョブ取得のクエスト）"))
+        self._ki(ki, True, i18n.L(" (job unlock reward)", "（ジョブ取得の報酬）"))
+        self._title(title, i18n.L(" (job unlock reward)", "（ジョブ取得の報酬）"))
         if spell:
             sid = next((s for s, info in self.cat.spells.items() if info["name"] == spell), None)
             if sid is not None and sid not in c.spells:
                 c.spells.add(sid)
-                self.auto(f"Spell '{R.pretty(spell)}' learned (job unlock reward).")
+                self.auto(i18n.L(f"Spell '{R.pretty(spell)}' learned (job unlock reward).",
+                                 f"魔法「{R.spell_name(sid, R.pretty(spell))}」を習得（ジョブ取得の報酬）"))
 
     def _lock(self, job):
         c = self.c
         if job in R.BASE_JOBS:
-            raise EditError(f"{R.JOB_NAMES[job - 1]} is a starting job: every character has it.")
+            raise EditError(i18n.L(f"{R.job_name(job)} is a starting job: every character has it.",
+                                   f"{R.job_name(job)}は基本ジョブです（すべてのキャラクターが持っています）。"))
         if not c.job_unlocked(job):
             return
         if job == c.mjob:
-            raise EditError(f"{R.JOBS[job - 1]} is the main job: change the main job first.")
+            raise EditError(i18n.L(f"{R.job_short(job)} is the main job: change the main job first.",
+                                   f"{R.job_name(job)}はメインジョブです。先にメインジョブを変えてください。"))
         if job == c.sjob:
             c.sjob = 0
-            self.auto(f"Support job cleared ({R.JOBS[job - 1]} is being locked).")
+            self.auto(i18n.L(f"Support job cleared ({R.job_short(job)} is being locked).",
+                             f"サポートジョブを外す（{R.job_name(job)}を未取得に戻すため）"))
         c.unlocked &= ~(1 << job)
         c.levels[job], c.exp[job] = 0, 0
-        self.change(f"{R.JOB_NAMES[job - 1]} locked (its level goes back to 0).")
+        self.change(i18n.L(f"{R.job_name(job)} locked (its level goes back to 0).",
+                           f"{R.job_name(job)}を未取得に戻す（レベルは0に戻ります）"))
         logkey, quest, ki, _title, _spell = R.JOB_UNLOCK[job]
-        self._flag(logkey, quest, "none", " (it unlocks the job)")
-        self._ki(ki, False, " (job unlock reward)")
+        self._flag(logkey, quest, "none", i18n.L(" (it unlocks the job)", "（ジョブ取得のクエスト）"))
+        self._ki(ki, False, i18n.L(" (job unlock reward)", "（ジョブ取得の報酬）"))
         self._refresh_main_sub()
 
     def _limit_break_quest(self, step, job):
@@ -601,9 +680,9 @@ class Editor:
         for step in self.rules.genkai_steps():
             if c.genkai < step <= target:
                 logkey, name = self._limit_break_quest(step, job)
-                self._flag(logkey, name, "done", f" (Limit Break to {step})")
+                self._flag(logkey, name, "done", i18n.L(f" (Limit Break to {step})", f"（限界突破：レベル上限{step}）"))
         if target > c.genkai:
-            self.auto(f"Level cap raised {c.genkai} -> {target}.")
+            self.auto(i18n.L(f"Level cap raised {c.genkai} -> {target}.", f"レベル上限 {c.genkai} → {target}"))
             c.genkai = target
 
     def _lower_genkai(self, target):
@@ -613,28 +692,33 @@ class Editor:
                 for logkey, name in [R.LIMIT_BREAK[step]] + ([*R.LIMIT_BREAK_75_JOB.values()] if step == 75 else []):
                     q = self.rules.quest(logkey, name)
                     if q and self.c.quest_status(*q) == "done":
-                        self._flag(logkey, name, "none", f" (level cap lowered below {step})")
-        self.change(f"Level cap lowered {c.genkai} -> {target}.")
+                        self._flag(logkey, name, "none", i18n.L(f" (level cap lowered below {step})",
+                                                                f"（レベル上限を{step}未満に下げるため）"))
+        self.change(i18n.L(f"Level cap lowered {c.genkai} -> {target}.", f"レベル上限 {c.genkai} → {target}（引き下げ）"))
         c.genkai = target
         for job, lvl in c.levels.items():
             if lvl > target:
                 c.levels[job], c.exp[job] = target, 0
-                self.auto(f"{R.JOBS[job - 1]} lowered {lvl} -> {target} (above the new cap).")
+                self.auto(i18n.L(f"{R.job_short(job)} lowered {lvl} -> {target} (above the new cap).",
+                                 f"{R.job_name(job)}のレベル {lvl} → {target}（新しいレベル上限を超えていたため）"))
         self._refresh_main_sub()
 
     def set_level(self, job, level):
         job, level = self._job(job), int(level)
         if not 1 <= level <= self.rules.max_level:
-            raise EditError(f"Levels go from 1 to {self.rules.max_level} in this world.")
+            raise EditError(i18n.L(f"Levels go from 1 to {self.rules.max_level} in this world.",
+                                   f"このワールドのレベルは1〜{self.rules.max_level}です。"))
         c = self.c
         if not c.job_unlocked(job) and job not in R.BASE_JOBS:
-            self._unlock(job, f" (needed for {R.JOBS[job - 1]} {level})")
+            self._unlock(job, i18n.L(f" (needed for {R.job_short(job)} {level})",
+                                     f"（{R.job_name(job)}をレベル{level}にするため）"))
         if level > c.genkai:
             self._raise_genkai(self.rules.genkai_for(level), job)
         old = c.levels[job]
         if old != level:
             c.levels[job], c.exp[job] = level, 0
-            self.change(f"{R.JOB_NAMES[job - 1]} level {old} -> {level} (experience in the level reset to 0).")
+            self.change(i18n.L(f"{R.job_name(job)} level {old} -> {level} (experience in the level reset to 0).",
+                               f"{R.job_name(job)}のレベル {old} → {level}（レベル内の経験値は0に戻ります）"))
         self._refresh_main_sub()
 
     def unlock_job(self, job):
@@ -650,14 +734,19 @@ class Editor:
         cap = int(cap)
         steps = self.rules.genkai_steps()
         if cap not in steps:
-            raise EditError(f"The level cap can be {', '.join(map(str, steps))} in this world.")
+            raise EditError(i18n.L(f"The level cap can be {', '.join(map(str, steps))} in this world.",
+                                   f"このワールドのレベル上限は {'、'.join(map(str, steps))} のいずれかです。"))
         c = self.c
         if cap > c.genkai:
             prev = max([s for s in steps if s < cap] + [self.rules.initial_cap])
             self._need_level(f"limit_break:{cap}", prev,
-                             f"Breaking the limit to {cap} needs a job at level {prev} first (each Limit Break quest is "
-                             f"done at the old cap). Raise a job to {prev} in this batch, or bypass the requirement.",
-                             f"the Limit Break to {cap} needs a job at level {prev}.")
+                             i18n.L(f"Breaking the limit to {cap} needs a job at level {prev} first (each Limit Break quest is "
+                                    f"done at the old cap). Raise a job to {prev} in this batch, or bypass the requirement.",
+                                    f"レベル上限を{cap}にするには、先にジョブをレベル{prev}にする必要があります（限界突破クエストは"
+                                    f"今のレベル上限で受けるものです）。この変更予定の中でジョブをレベル{prev}に上げるか、"
+                                    f"条件を無視してください。"),
+                             i18n.L(f"the Limit Break to {cap} needs a job at level {prev}.",
+                                    f"レベル上限{cap}への限界突破には、ジョブがレベル{prev}必要です。"))
             self._raise_genkai(cap, c.mjob)
         elif cap < c.genkai:
             self._lower_genkai(cap)
@@ -665,9 +754,12 @@ class Editor:
     def _need_subjob_level(self):
         need = self.rules.subjob_quest_level
         self._need_level("subjob_level", need,
-                         f"The support job quest needs a job at level {need} first. Raise a job to {need} in this "
-                         f"batch, or bypass the requirement.",
-                         f"the support job quest needs a job at level {need}.")
+                         i18n.L(f"The support job quest needs a job at level {need} first. Raise a job to {need} in this "
+                                f"batch, or bypass the requirement.",
+                                f"サポートジョブのクエストには、先にジョブをレベル{need}にする必要があります。この変更予定の中で"
+                                f"ジョブをレベル{need}に上げるか、条件を無視してください。"),
+                         i18n.L(f"the support job quest needs a job at level {need}.",
+                                f"サポートジョブのクエストには、ジョブがレベル{need}必要です。"))
 
     def set_subjob_unlocked(self, on):
         c = self.c
@@ -676,33 +768,35 @@ class Editor:
         if on:
             self._need_subjob_level()
             c.unlocked |= 1
-            self.change("Support jobs unlocked.")
+            self.change(i18n.L("Support jobs unlocked.", "サポートジョブを取得"))
             logkey, name = R.SUBJOB_QUESTS[1] if c.nation == 2 else R.SUBJOB_QUESTS[0]
             if not any(self.rules.quest(*q) and c.quest_status(*self.rules.quest(*q)) == "done" for q in R.SUBJOB_QUESTS):
-                self._flag(logkey, name, "done", " (it unlocks support jobs)")
+                self._flag(logkey, name, "done", i18n.L(" (it unlocks support jobs)", "（サポートジョブ取得のクエスト）"))
         else:
             if c.sjob:
-                self.auto(f"Support job {R.JOBS[c.sjob - 1]} cleared.")
+                self.auto(i18n.L(f"Support job {R.job_short(c.sjob)} cleared.", f"サポートジョブ（{R.job_name(c.sjob)}）を外す"))
                 c.sjob = 0
             c.unlocked &= ~1
-            self.change("Support jobs locked.")
+            self.change(i18n.L("Support jobs locked.", "サポートジョブを未取得に戻す"))
             for logkey, name in R.SUBJOB_QUESTS:
                 if self.rules.quest(logkey, name):
-                    self._flag(logkey, name, "none", " (it unlocks support jobs)")
+                    self._flag(logkey, name, "none", i18n.L(" (it unlocks support jobs)", "（サポートジョブ取得のクエスト）"))
             self._refresh_main_sub()
 
     def set_main(self, job):
         job = self._job(job)
         c = self.c
         if not c.job_unlocked(job) and job not in R.BASE_JOBS:
-            self._unlock(job, " (to make it the main job)")
+            self._unlock(job, i18n.L(" (to make it the main job)", "（メインジョブにするため）"))
         if c.levels[job] < 1:
             c.levels[job] = 1
         if job == c.sjob:
             c.sjob = 0
-            self.auto("Support job cleared (it was the new main job).")
+            self.auto(i18n.L("Support job cleared (it was the new main job).",
+                             "サポートジョブを外す（新しいメインジョブと同じだったため）"))
         if job != c.mjob:
-            self.change(f"Main job {R.JOBS[c.mjob - 1] if c.mjob else '-'} -> {R.JOBS[job - 1]}.")
+            self.change(i18n.L(f"Main job {R.job_short(c.mjob) if c.mjob else '-'} -> {R.job_short(job)}.",
+                               f"メインジョブ：{R.job_name(c.mjob) if c.mjob else '-'} → {R.job_name(job)}"))
             c.mjob = job
         self._refresh_main_sub()
 
@@ -710,21 +804,23 @@ class Editor:
         c = self.c
         if not job or str(job) in ("0", "-", "none"):
             if c.sjob:
-                self.change(f"Support job {R.JOBS[c.sjob - 1]} removed.")
+                self.change(i18n.L(f"Support job {R.job_short(c.sjob)} removed.", f"サポートジョブ（{R.job_name(c.sjob)}）を外す"))
                 c.sjob = 0
             self._refresh_main_sub()
             return
         job = self._job(job)
         if job == c.mjob:
-            raise EditError("The support job can't be the main job.")
+            raise EditError(i18n.L("The support job can't be the main job.",
+                                   "メインジョブと同じジョブはサポートジョブにできません。"))
         if not c.subjob_unlocked():
             self.set_subjob_unlocked(True)
         if not c.job_unlocked(job) and job not in R.BASE_JOBS:
-            self._unlock(job, " (to use it as support job)")
+            self._unlock(job, i18n.L(" (to use it as support job)", "（サポートジョブにするため）"))
         if c.levels[job] < 1:
             c.levels[job] = 1
         if job != c.sjob:
-            self.change(f"Support job {R.JOBS[c.sjob - 1] if c.sjob else '-'} -> {R.JOBS[job - 1]}.")
+            self.change(i18n.L(f"Support job {R.job_short(c.sjob) if c.sjob else '-'} -> {R.job_short(job)}.",
+                               f"サポートジョブ：{R.job_name(c.sjob) if c.sjob else '-'} → {R.job_name(job)}"))
             c.sjob = job
         self._refresh_main_sub()
 
@@ -732,11 +828,14 @@ class Editor:
     def set_quest(self, log, qid, status):
         log, qid = int(log), int(qid)
         if status not in ("none", "active", "done"):
-            raise EditError("A quest is not started, in progress or complete.")
+            raise EditError(i18n.L("A quest is not started, in progress or complete.",
+                                   "クエストの状態は、未受注・進行中・完了のいずれかです。"))
         if not self.rules.quest_log_in_era(log):
-            raise EditError(f"The {R.QUEST_LOG_NAMES[log] if 0 <= log < R.QUEST_LOGS else log} log is not in this world's era.")
+            raise EditError(i18n.L(f"The {R.quest_log_name(log)} log is not in this world's era.",
+                                   f"{R.quest_log_name(log)}のクエストは、このワールドの時代設定にはありません。"))
         if not any(i == qid for i, _n, _impl in self.rules.quests.get(log, [])):
-            raise EditError(f"This server has no quest {qid} in the {R.QUEST_LOG_NAMES[log]} log.")
+            raise EditError(i18n.L(f"This server has no quest {qid} in the {R.quest_log_name(log)} log.",
+                                   f"このサーバーの{R.quest_log_name(log)}のクエストに {qid} 番はありません。"))
         c = self.c
         if c.quest_status(log, qid) == status:
             return
@@ -745,7 +844,7 @@ class Editor:
         for job, (logkey, name, _ki, _t, _s) in R.JOB_UNLOCK.items():
             if key == (logkey, name) and self.rules.job_in_era(job):
                 if status == "done":
-                    self._unlock(job, " (its quest was flagged complete)")
+                    self._unlock(job, i18n.L(" (its quest was flagged complete)", "（取得クエストを完了にしたため）"))
                 elif c.job_unlocked(job):
                     self._lock(job)
         if key in R.SUBJOB_QUESTS:
@@ -754,13 +853,15 @@ class Editor:
             if status == "done" and not c.subjob_unlocked():
                 self._need_subjob_level()
                 c.unlocked |= 1
-                self.auto("Support jobs unlocked (that quest unlocks them).")
+                self.auto(i18n.L("Support jobs unlocked (that quest unlocks them).",
+                                 "サポートジョブを取得（このクエストで取得するもの）"))
             elif status != "done" and c.subjob_unlocked() and not other_done:
                 if c.sjob:
-                    self.auto(f"Support job {R.JOBS[c.sjob - 1]} cleared.")
+                    self.auto(i18n.L(f"Support job {R.job_short(c.sjob)} cleared.", f"サポートジョブ（{R.job_name(c.sjob)}）を外す"))
                     c.sjob = 0
                 c.unlocked &= ~1
-                self.auto("Support jobs locked (that quest unlocks them).")
+                self.auto(i18n.L("Support jobs locked (that quest unlocks them).",
+                                 "サポートジョブを未取得に戻す（このクエストで取得するもの）"))
                 self._refresh_main_sub()
         lb = {v: k for k, v in R.LIMIT_BREAK.items()}
         lb.update({v: 75 for v in R.LIMIT_BREAK_75_JOB.values()})
@@ -769,9 +870,12 @@ class Editor:
             if status == "done" and c.genkai < step:
                 prev = max([s for s in self.rules.genkai_steps() if s < step] + [self.rules.initial_cap])
                 self._need_level(f"limit_break:{step}", prev,
-                                 f"That Limit Break quest needs a job at level {prev} first. Raise a job to {prev} in "
-                                 f"this batch, or bypass the requirement.",
-                                 f"the Limit Break to {step} needs a job at level {prev}.")
+                                 i18n.L(f"That Limit Break quest needs a job at level {prev} first. Raise a job to {prev} in "
+                                        f"this batch, or bypass the requirement.",
+                                        f"この限界突破クエストには、先にジョブをレベル{prev}にする必要があります。この変更予定の中で"
+                                        f"ジョブをレベル{prev}に上げるか、条件を無視してください。"),
+                                 i18n.L(f"the Limit Break to {step} needs a job at level {prev}.",
+                                        f"レベル上限{step}への限界突破には、ジョブがレベル{prev}必要です。"))
                 c.set_quest_bits(*self._quest_id(*key), "done")
                 # the 75 quest flagged is the one asked for: BLU/COR/PUP's own, or Shattering Stars for the others
                 lbjob = next((j for j, q in R.LIMIT_BREAK_75_JOB.items() if q == key), 1)
@@ -781,9 +885,10 @@ class Editor:
                 self._lower_genkai(max([s for s in steps if s < step] + [self.rules.initial_cap]))
         c.set_quest_bits(log, qid, status)
         self._ws_follow_quest(log, qid, status == "done")
-        word = {"done": "complete", "none": "not started", "active": "in progress"}[status]
-        self.change(f"Quest '{self._quest_name(log, qid)}' ({R.QUEST_LOG_NAMES[log]}) flagged {word}"
-                    f"{' (its progress variables are cleared)' if status != 'active' else ''}.")
+        self.change(i18n.L(f"Quest '{self._quest_name(log, qid)}' ({R.quest_log_name(log)}) flagged {STATUS_WORDS[status]}"
+                           f"{' (its progress variables are cleared)' if status != 'active' else ''}.",
+                           f"クエスト「{self._quest_name(log, qid)}」（{R.quest_log_name(log)}）を{STATUS_WORDS_JA[status]}にする"
+                           f"{'（進行状況の変数は消去されます）' if status != 'active' else ''}"))
         self._mog_exit(log, qid)
 
     # ------------------------------------------------------------- spells
@@ -799,25 +904,32 @@ class Editor:
         sid = int(sid)
         info = self.cat.spells.get(sid)
         if info is None:
-            raise EditError(f"Spell {sid} doesn't exist in this world's era.")
+            raise EditError(i18n.L(f"Spell {sid} doesn't exist in this world's era.",
+                                   f"魔法 {sid} はこのワールドの時代設定にはありません。"))
         if sid in self.c.spells:
             return
-        need = ", ".join(f"{R.JOBS[j - 1]} {lvl}" for j, lvl in sorted(info["levels"].items()))
+        levels = sorted(info["levels"].items())
+        need = i18n.L(", ".join(f"{R.job_short(j)} {lvl}" for j, lvl in levels),
+                      "、".join(f"{R.job_short(j)}{lvl}" for j, lvl in levels))
+        name = R.spell_name(sid, R.pretty(info["name"]))
         self._require(f"spell_level:{sid}", self._learnable_by(sid),
-                      f"No job of this character can learn {R.pretty(info['name'])} yet (needs {need}). Raise a job in "
-                      f"this batch, or bypass the requirement.",
-                      f"{R.pretty(info['name'])} needs {need}.")
+                      i18n.L(f"No job of this character can learn {name} yet (needs {need}). Raise a job in "
+                             f"this batch, or bypass the requirement.",
+                             f"このキャラクターのジョブでは、まだ{name}を習得できません（必要：{need}）。この変更予定の中で"
+                             f"ジョブのレベルを上げるか、条件を無視してください。"),
+                      i18n.L(f"{name} needs {need}.", f"{name}の習得には{need}が必要です。"))
         self.c.spells.add(sid)
-        self.change(f"Spell '{R.pretty(info['name'])}' learned.")
+        self.change(i18n.L(f"Spell '{name}' learned.", f"魔法「{name}」を習得"))
         if info["name"] in R.QUEST_SPELLS:
-            self.warn(f"{R.pretty(info['name'])} normally comes from a quest or fight, not from leveling.")
+            self.warn(i18n.L(f"{name} normally comes from a quest or fight, not from leveling.",
+                             f"{name}は本来、レベルではなくクエストやバトルで手に入れるものです。"))
 
     def forget_spell(self, sid):
         sid = int(sid)
         if sid in self.c.spells:
             self.c.spells.discard(sid)
-            name = self.cat.spells.get(sid, {}).get("name", str(sid))
-            self.change(f"Spell '{R.pretty(name)}' forgotten.")
+            name = R.spell_name(sid, R.pretty(self.cat.spells.get(sid, {}).get("name", str(sid))))
+            self.change(i18n.L(f"Spell '{name}' forgotten.", f"魔法「{name}」を忘れる"))
 
     def learn_all(self, scope="all", avatars=False):
         c = self.c
@@ -830,7 +942,9 @@ class Editor:
         else:                                       # one job, by abbreviation (its own current level)
             job = self._job(scope)
             if not (c.job_unlocked(job) or job in R.BASE_JOBS):
-                raise EditError(f"{R.JOBS[job - 1]} is locked: unlock it (or set its level) first, in the same batch is fine.")
+                raise EditError(i18n.L(f"{R.job_short(job)} is locked: unlock it (or set its level) first, in the same batch is fine.",
+                                       f"{R.job_name(job)}は未取得です。先に取得する（またはレベルを設定する）必要があります。"
+                                       f"同じ変更予定の中で構いません。"))
             jobs = {job}
             scope = "job"
         added = {}
@@ -842,15 +956,22 @@ class Editor:
                 c.spells.add(sid)
                 added.setdefault(min(by, key=lambda j: info["levels"][j]), []).append(info["name"])
         total = sum(len(v) for v in added.values())
-        what = {"main": "the main job", "main_sub": "main and support job",
-                "job": f"{R.JOBS[min(jobs) - 1]} (level {c.levels.get(min(jobs), 0)})"}.get(scope, "every unlocked job")
+        if i18n.is_ja():
+            what = {"main": "メインジョブ", "main_sub": "メインジョブとサポートジョブ",
+                    "job": f"{R.job_name(min(jobs))}（レベル{c.levels.get(min(jobs), 0)}）"}.get(scope, "取得済みの全ジョブ")
+        else:
+            what = {"main": "the main job", "main_sub": "main and support job",
+                    "job": f"{R.job_short(min(jobs))} (level {c.levels.get(min(jobs), 0)})"}.get(scope, "every unlocked job")
         if total:
-            per = ", ".join(f"{R.JOBS[j - 1]} {len(v)}" for j, v in sorted(added.items()))
-            self.change(f"Learned {total} spells available at the current levels of {what} ({per}).")
+            per = i18n.L(", ".join(f"{R.job_short(j)} {len(v)}" for j, v in sorted(added.items())),
+                         "、".join(f"{R.job_short(j)}：{len(v)}" for j, v in sorted(added.items())))
+            self.change(i18n.L(f"Learned {total} spells available at the current levels of {what} ({per}).",
+                               f"{what}の今のレベルで覚えられる魔法を{total}個習得（{per}）"))
         else:
             one = scope in ("main", "job")
-            self.change(f"No new spells: {what} already {'knows' if one else 'know'} everything "
-                        f"{'its level allows' if one else 'their levels allow'}.")
+            self.change(i18n.L(f"No new spells: {what} already {'knows' if one else 'know'} everything "
+                               f"{'its level allows' if one else 'their levels allow'}.",
+                               f"新しく覚える魔法はありません（{what}の今のレベルで覚えられる魔法はすべて習得済み）"))
 
     # ------------------------------------------------------------- skills
     def _skill(self, skill):
@@ -858,7 +979,8 @@ class Editor:
         for s in self.rules.era_skills():
             if str(skill) in (str(s[0]), s[1]):
                 return s
-        raise EditError(f"Unknown skill {skill} (or no job of this world's era has it).")
+        raise EditError(i18n.L(f"Unknown skill {skill} (or no job of this world's era has it).",
+                               f"不明なスキルです：{skill}（または、このワールドの時代設定にこのスキルを持つジョブがありません）。"))
 
     def _jobs_held(self):
         c = self.c
@@ -882,47 +1004,57 @@ class Editor:
         return old_value // 10
 
     def set_skill(self, skill, level):
-        sid, key, name = self._skill(skill)
+        sid, key, _name = self._skill(skill)
+        name = R.skill_name(key)
         level = int(level)
         if level < 0:
-            raise EditError("A skill goes from 0 up.")
+            raise EditError(i18n.L("A skill goes from 0 up.", "スキルは0以上です。"))
         if level == self.c.skill(sid):
             return
         cap, job = self.skill_cap(key)
         if level < self.c.skill(sid):
             pass                                    # lowering is always allowed
         elif job is None:
-            have = [R.JOBS[j - 1] for j in sorted(self.rules.skill_ranks.get(key, {})) if self.rules.job_in_era(j)]
-            raise EditError(f"No job of {self.c.name} has {name} skill ({', '.join(have)} "
-                            f"{'has' if len(have) == 1 else 'have'} it): unlock one first, in this batch is fine.")
+            have = [R.job_short(j) for j in sorted(self.rules.skill_ranks.get(key, {})) if self.rules.job_in_era(j)]
+            raise EditError(i18n.L(f"No job of {self.c.name} has {name} skill ({', '.join(have)} "
+                                   f"{'has' if len(have) == 1 else 'have'} it): unlock one first, in this batch is fine.",
+                                   f"{self.c.name}のジョブには{name}スキルを持つものがありません（持っているジョブ：{' '.join(have)}）。"
+                                   f"先にどれかを取得してください。この変更予定の中で構いません。"))
         elif level > cap:
-            raise EditError(f"{name} goes up to {cap} for {self.c.name} ({R.JOBS[job - 1]} {self.c.levels[job]} is its "
-                            f"best job for it). Raise a job's level in this batch for more.")
+            raise EditError(i18n.L(f"{name} goes up to {cap} for {self.c.name} ({R.job_short(job)} {self.c.levels[job]} is its "
+                                   f"best job for it). Raise a job's level in this batch for more.",
+                                   f"{self.c.name}の{name}スキルは{cap}までです（いちばん高くできるのは{R.job_name(job)}"
+                                   f"レベル{self.c.levels[job]}）。もっと上げるには、この変更予定の中でジョブのレベルを上げてください。"))
         old = self._put_skill(sid, key, level)
-        self.change(f"{name} skill {old} -> {level}.")
+        self.change(i18n.L(f"{name} skill {old} -> {level}.", f"{name}スキル {old} → {level}"))
 
     def skills_to_cap(self, scope="all"):
         """Raises every skill to what the jobs in scope allow at their current levels (never lowers one)."""
         c = self.c
         if scope == "main":
-            jobs, what = [c.mjob], f"the main job ({R.JOBS[c.mjob - 1]} {c.levels.get(c.mjob, 0)})"
+            jobs, what = [c.mjob], i18n.L(f"the main job ({R.job_short(c.mjob)} {c.levels.get(c.mjob, 0)})",
+                                          f"メインジョブ（{R.job_name(c.mjob)}レベル{c.levels.get(c.mjob, 0)}）")
         elif scope in (None, "", "all"):
-            jobs, what = self._jobs_held(), "every unlocked job"
+            jobs, what = self._jobs_held(), i18n.L("every unlocked job", "取得済みの全ジョブ")
         else:
             job = self._job(scope)
             if not (c.job_unlocked(job) or job in R.BASE_JOBS):
-                raise EditError(f"{R.JOBS[job - 1]} is locked: unlock it (or set its level) first, in the same batch is fine.")
-            jobs, what = [job], f"{R.JOBS[job - 1]} {c.levels.get(job, 0)}"
+                raise EditError(i18n.L(f"{R.job_short(job)} is locked: unlock it (or set its level) first, in the same batch is fine.",
+                                       f"{R.job_name(job)}は未取得です。先に取得する（またはレベルを設定する）必要があります。"
+                                       f"同じ変更予定の中で構いません。"))
+            jobs, what = [job], i18n.L(f"{R.job_short(job)} {c.levels.get(job, 0)}", f"{R.job_name(job)}レベル{c.levels.get(job, 0)}")
         raised = []
-        for sid, key, name in self.rules.era_skills():
+        for sid, key, _name in self.rules.era_skills():
             cap, _job = self.skill_cap(key, jobs)
             if cap > c.skill(sid):
                 self._put_skill(sid, key, cap)
-                raised.append(f"{name} {cap}")
+                raised.append(f"{R.skill_name(key)} {cap}")
         if raised:
-            self.change(f"Raised {len(raised)} skill{'s' if len(raised) > 1 else ''} to the cap of {what}: {', '.join(raised)}.")
+            self.change(i18n.L(f"Raised {len(raised)} skill{'s' if len(raised) > 1 else ''} to the cap of {what}: {', '.join(raised)}.",
+                               f"{len(raised)}個のスキルを{what}の上限まで上げる：{'、'.join(raised)}"))
         else:
-            self.change(f"No skill to raise: every skill is already at the cap of {what}.")
+            self.change(i18n.L(f"No skill to raise: every skill is already at the cap of {what}.",
+                               f"上げるスキルはありません（すべてのスキルが{what}の上限に達しています）"))
 
     @staticmethod
     def craft_rank_for(level):
@@ -933,10 +1065,11 @@ class Editor:
         names = dict(R.CRAFTS)
         sid = int(craft) if str(craft).isdigit() else next((i for i, n in R.CRAFTS if n.lower() == str(craft).lower()), None)
         if sid not in names:
-            raise EditError(f"Unknown craft {craft}.")
+            raise EditError(i18n.L(f"Unknown craft {craft}.", f"不明な合成スキルです：{craft}"))
         level = int(level)
         if not 0 <= level <= R.CRAFT_MAX:
-            raise EditError(f"A craft goes from 0 to {R.CRAFT_MAX} (Veteran) in this era.")
+            raise EditError(i18n.L(f"A craft goes from 0 to {R.CRAFT_MAX} (Veteran) in this era.",
+                                   f"この時代設定の合成スキルは0〜{R.CRAFT_MAX}（{R.craft_rank_label(9)}）です。"))
         c = self.c
         rank = self.craft_rank_for(level)
         old_value, old_rank = c.skills.get(sid, (0, 0))
@@ -946,25 +1079,34 @@ class Editor:
             common = self.rules.craft_common_cap
             used = sum(max(0, (level * 10 if s == sid else c.skills.get(s, (0, 0))[0]) - common) for s in R.SPECIALIZED_CRAFTS)
             if used > self.rules.craft_specialization_points:
-                raise EditError(f"Crafts above level {common // 10} share {self.rules.craft_specialization_points // 10} "
-                                f"levels in this world (map.lua CRAFT_SPECIALIZATION_POINTS): {names[sid]} {level} would "
-                                f"need {used // 10}. Lower another craft first.")
+                raise EditError(i18n.L(
+                    f"Crafts above level {common // 10} share {self.rules.craft_specialization_points // 10} "
+                    f"levels in this world (map.lua CRAFT_SPECIALIZATION_POINTS): {names[sid]} {level} would "
+                    f"need {used // 10}. Lower another craft first.",
+                    f"このワールドでは、レベル{common // 10}を超える分の合成スキルは全部で"
+                    f"{self.rules.craft_specialization_points // 10}レベルまでです（map.lua の CRAFT_SPECIALIZATION_POINTS）。"
+                    f"{R.craft_name(sid)}を{level}にすると{used // 10}必要です。先にほかの合成スキルを下げてください。"))
         c.skills[sid] = (level * 10, rank)
-        self.change(f"{names[sid]} {old_value // 10} ({R.craft_rank_name(old_rank)}) -> {level} ({R.craft_rank_name(rank)}).")
+        self.change(i18n.L(f"{names[sid]} {old_value // 10} ({R.craft_rank_name(old_rank)}) -> {level} ({R.craft_rank_name(rank)}).",
+                           f"{R.craft_name(sid)} {old_value // 10}（{R.craft_rank_label(old_rank)}）→ {level}"
+                           f"（{R.craft_rank_label(rank)}）"))
 
     # ------------------------------------------------------------- weapon skills (quests that teach one)
     def _ws_row(self, ws):
         for row in self.rules.ws_quests:
             if str(ws) in (str(row[0]), row[1]):
                 return row
-        raise EditError(f"No quest of this world's era teaches weapon skill {ws}.")
+        raise EditError(i18n.L(f"No quest of this world's era teaches weapon skill {ws}.",
+                               f"このワールドの時代設定には、ウェポンスキル {ws} を覚えるクエストがありません。"))
 
     def _ws_follow_quest(self, log, qid, done):
         """A weapon skill quest flagged (un)done teaches (forgets) its weapon skill, as finishing it does."""
         for ws, name, where in self.rules.ws_quests:
             if where == (log, qid) and self.c.ws_learned(ws) != done:
                 self.c.set_ws(ws, done)
-                self.auto(f"Weapon skill {R.pretty(name)} {'learned' if done else 'forgotten'} (its quest teaches it).")
+                self.auto(i18n.L(f"Weapon skill {R.pretty(name)} {'learned' if done else 'forgotten'} (its quest teaches it).",
+                                 f"ウェポンスキル「{self.rules.ws_name(name)}」を{'習得' if done else '忘れる'}"
+                                 f"（このクエストで覚えるもの）"))
 
     def set_weaponskill(self, ws, on):
         ws, name, (log, qid) = self._ws_row(ws)
@@ -972,69 +1114,97 @@ class Editor:
         if self.c.ws_learned(ws) == on:
             return
         self.c.set_ws(ws, on)
-        self.change(f"Weapon skill {R.pretty(name)} {'learned' if on else 'forgotten'}.")
+        self.change(i18n.L(f"Weapon skill {R.pretty(name)} {'learned' if on else 'forgotten'}.",
+                           f"ウェポンスキル「{self.rules.ws_name(name)}」を{'習得' if on else '忘れる'}"))
         status = self.c.quest_status(log, qid)
         if (on and status != "done") or (not on and status == "done"):
             self.c.set_quest_bits(log, qid, "done" if on else "none")
-            self.auto(f"Quest '{self._quest_name(log, qid)}' flagged {'complete' if on else 'not started'} (it teaches {R.pretty(name)}).")
+            self.auto(i18n.L(f"Quest '{self._quest_name(log, qid)}' flagged {'complete' if on else 'not started'} (it teaches {R.pretty(name)}).",
+                             f"クエスト「{self._quest_name(log, qid)}」を{'完了' if on else '未受注'}にする"
+                             f"（「{self.rules.ws_name(name)}」を覚えるクエスト）"))
 
     # ------------------------------------------------------------- Home Points and Survival Guides
     def set_home_point(self, point, on):
         names = dict(self.rules.home_points)
         points = list(names) if point == "all" else [int(point)]
         if any(p not in names for p in points):
-            raise EditError(f"There is no Home Point {point} in this world's era.")
+            raise EditError(i18n.L(f"There is no Home Point {point} in this world's era.",
+                                   f"このワールドの時代設定には、ホームポイント {point} がありません。"))
         changed = [p for p in points if self.c.tele_has(self.c.homepoints, p % 32, p // 32) != bool(on)]
         for p in changed:
             self.c.tele_set(self.c.homepoints, p % 32, p // 32, bool(on))
         if changed:
-            what = "all era Home Points" if point == "all" and len(changed) > 3 else ", ".join(names[p] for p in changed)
-            self.change(f"Home Point warp{'s' if len(changed) > 1 else ''} {'registered' if on else 'unregistered'}: {what}.")
+            every = point == "all" and len(changed) > 3
+            if i18n.is_ja():
+                what = "時代設定のすべてのホームポイント" if every else "、".join(self.rules.home_point_name(p) for p in changed)
+                self.change(f"ホームポイントを{'登録' if on else '登録解除'}：{what}")
+            else:
+                what = "all era Home Points" if every else ", ".join(names[p] for p in changed)
+                self.change(f"Home Point warp{'s' if len(changed) > 1 else ''} {'registered' if on else 'unregistered'}: {what}.")
 
     def set_survival_guide(self, guide, on):
         names = {f"{s}:{b}": n for s, b, n in self.rules.survival_guides}
         keys = list(names) if guide == "all" else [str(guide)]
         if any(k not in names for k in keys):
-            raise EditError(f"There is no Survival Guide {guide} in this world's era.")
+            raise EditError(i18n.L(f"There is no Survival Guide {guide} in this world's era.",
+                                   f"このワールドの時代設定には、サバイバルガイド {guide} がありません。"))
         changed = []
         for k in keys:
             s, b = (int(x) for x in k.split(":"))
             if self.c.tele_has(self.c.survivals, b, s) != bool(on):
                 self.c.tele_set(self.c.survivals, b, s, bool(on))
-                changed.append(names[k])
+                changed.append(i18n.L(names[k], self.rules.survival_guide_name(s, b)))
         if changed:
-            what = "all era Survival Guides" if guide == "all" and len(changed) > 3 else ", ".join(changed)
-            self.change(f"Survival Guide{'s' if len(changed) > 1 else ''} {'registered' if on else 'unregistered'}: {what}.")
+            every = guide == "all" and len(changed) > 3
+            if i18n.is_ja():
+                self.change(f"サバイバルガイドを{'登録' if on else '登録解除'}："
+                            f"{'時代設定のすべてのサバイバルガイド' if every else '、'.join(changed)}")
+            else:
+                what = "all era Survival Guides" if every else ", ".join(changed)
+                self.change(f"Survival Guide{'s' if len(changed) > 1 else ''} {'registered' if on else 'unregistered'}: {what}.")
 
     # ------------------------------------------------------------- automaton attachments
     def set_attachment(self, item, on):
         names = self.rules.attachments
         if not self.rules.eras.get("TOAU"):
-            raise EditError("Automatons came with Treasures of Aht Urhgan, which is off in this world.")
+            raise EditError(i18n.L("Automatons came with Treasures of Aht Urhgan, which is off in this world.",
+                                   "オートマトンは「アトルガンの秘宝」で追加されたもので、このワールドでは無効になっています。"))
         items = list(names) if item == "all" else [int(item)]
         if any(i not in names for i in items):
-            raise EditError(f"There is no attachment {item} in this world's era.")
+            raise EditError(i18n.L(f"There is no attachment {item} in this world's era.",
+                                   f"このワールドの時代設定には、アタッチメント {item} がありません。"))
         if on:
             self._require("pup_unlocked", self.c.job_unlocked(18),
-                          f"{self.c.name} isn't a Puppetmaster yet: attachments are unlocked by trading them as one. Unlock "
-                          f"PUP in this batch, or bypass the requirement.", "attachments are unlocked by a Puppetmaster.")
+                          i18n.L(f"{self.c.name} isn't a Puppetmaster yet: attachments are unlocked by trading them as one. Unlock "
+                                 f"PUP in this batch, or bypass the requirement.",
+                                 f"{self.c.name}はまだ{R.job_name(18)}を取得していません。アタッチメントは{R.job_name(18)}が"
+                                 f"トレードして登録するものです。この変更予定の中で{R.job_name(18)}を取得するか、条件を無視してください。"),
+                          i18n.L("attachments are unlocked by a Puppetmaster.",
+                                 f"アタッチメントは{R.job_name(18)}が登録するものです。"))
         changed = [i for i in items if self.c.attach_has(i) != bool(on)]
         for i in changed:
             self.c.attach_set(i, bool(on))
         if changed:
-            what = f"all {len(changed)}" if item == "all" and len(changed) > 3 else ", ".join(R.pretty(names[i]) for i in changed)
-            self.change(f"Automaton attachment{'s' if len(changed) > 1 else ''} {'unlocked' if on else 'locked'}: {what}.")
+            every = item == "all" and len(changed) > 3
+            if i18n.is_ja():
+                what = f"全{len(changed)}個" if every else "、".join(self.rules.attachment_name(i) for i in changed)
+                self.change(f"オートマトンのアタッチメントを{'登録' if on else '登録解除'}：{what}")
+            else:
+                what = f"all {len(changed)}" if every else ", ".join(R.pretty(names[i]) for i in changed)
+                self.change(f"Automaton attachment{'s' if len(changed) > 1 else ''} {'unlocked' if on else 'locked'}: {what}.")
 
     # ------------------------------------------------------------- points
     def set_points(self, column, amount):
         info = {p[0]: p for p in R.POINTS if self.rules.eras.get(p[2], False)}
         if column not in info:
-            raise EditError(f"{column} isn't a point balance of this world's era.")
+            raise EditError(i18n.L(f"{column} isn't a point balance of this world's era.",
+                                   f"{column} は、このワールドの時代設定のポイントではありません。"))
         amount = int(amount)
         if not 0 <= amount <= R.POINTS_MAX:
-            raise EditError(f"Points go from 0 to {R.POINTS_MAX:,}.")
+            raise EditError(i18n.L(f"Points go from 0 to {R.POINTS_MAX:,}.", f"ポイントは0〜{R.POINTS_MAX:,}です。"))
         if amount != self.c.points[column]:
-            self.change(f"{info[column][1]} {self.c.points[column]:,} -> {amount:,}.")
+            self.change(i18n.L(f"{info[column][1]} {self.c.points[column]:,} -> {amount:,}.",
+                               f"{R.point_name(column)} {self.c.points[column]:,} → {amount:,}"))
             self.c.points[column] = amount
 
     # ------------------------------------------------------------- where the character is, nation
@@ -1042,45 +1212,57 @@ class Editor:
         c = self.c
         zone, rot, x, y, z = c.home
         if not zone:
-            raise EditError(f"{c.name} has no home point set yet.")
+            raise EditError(i18n.L(f"{c.name} has no home point set yet.", f"{c.name}にはまだホームポイントが設定されていません。"))
         new = (zone, zone, rot, x, y, z, 0, 0)        # pos_zone, pos_prevzone, rot, x, y, z, moghouse, boundary
         if c.pos != new:
             c.pos = new
-            self.change(f"{c.name} goes back to its home point (zone {zone}), as returning home after a KO would.")
+            self.change(i18n.L(f"{c.name} goes back to its home point (zone {zone}), as returning home after a KO would.",
+                               f"{c.name}をホームポイント（{i18n.name('zones', int(zone), f'エリア {zone}')}）に戻す"
+                               f"（戦闘不能からホームポイントに戻るときと同じ）"))
 
     def set_nation(self, nation):
         nation = int(nation)
         c = self.c
         if not 0 <= nation <= 2:
-            raise EditError("A nation is San d'Oria, Bastok or Windurst.")
+            raise EditError(i18n.L("A nation is San d'Oria, Bastok or Windurst.",
+                                   f"所属国は{R.nation_name(0)}・{R.nation_name(1)}・{R.nation_name(2)}のいずれかです。"))
         if nation == c.nation:
             return
         old = c.nation
         busy = 0 <= old <= 2 and (c.mission_current(old) != R.MISSION_NONE or c.mission_status(old) != 0)
         self._require("nation_mission", not busy,
-                      f"{c.name} has a {R.NATIONS[old]} mission under way: the game changes allegiance only between "
-                      f"missions. Finish or reset it in Missions, or bypass the requirement.",
-                      "allegiance changes only between missions.")
+                      i18n.L(f"{c.name} has a {R.nation_name(old)} mission under way: the game changes allegiance only between "
+                             f"missions. Finish or reset it in Missions, or bypass the requirement.",
+                             f"{c.name}は{R.nation_name(old)}のミッションを進行中です。所属国はミッションの合間にしか変えられません。"
+                             f"「ミッション」で完了またはリセットするか、条件を無視してください。"),
+                      i18n.L("allegiance changes only between missions.", "所属国はミッションの合間にしか変えられません。"))
         c.nation = nation
         cost = {1: 40000, 2: 12000, 3: 4000}.get(c.ranks[nation], 0)
-        self.change(f"Allegiance {R.NATIONS[old] if 0 <= old <= 2 else '?'} -> {R.NATIONS[nation]}"
-                    f"{f' (the game charges {cost:,} gil at that rank; not charged here)' if cost else ''}.")
+        self.change(i18n.L(f"Allegiance {R.nation_name(old) if 0 <= old <= 2 else '?'} -> {R.nation_name(nation)}"
+                           f"{f' (the game charges {cost:,} gil at that rank; not charged here)' if cost else ''}.",
+                           f"所属国：{R.nation_name(old) if 0 <= old <= 2 else '?'} → {R.nation_name(nation)}"
+                           f"{f'（このランクではゲーム内で{cost:,}ギルかかります。ここでは差し引きません）' if cost else ''}"))
         if c.rank_points:
             c.rank_points = 0
-            self.auto("Rank points reset to 0, as a change of allegiance does.")
+            self.auto(i18n.L("Rank points reset to 0, as a change of allegiance does.",
+                             "ランクポイントを0に戻す（所属国を変えたときと同じ）"))
         for ki in self.rules.ef_insignias:
             if c.has_key_item(ki):
                 c.set_key_item(ki, False)
-                self.auto(f"Key item '{R.pretty(self.rules.key_item_names[ki])}' taken away (insignias end with the allegiance).")
+                self.auto(i18n.L(f"Key item '{R.pretty(self.rules.key_item_names[ki])}' taken away (insignias end with the allegiance).",
+                                 f"だいじなもの「{self.rules.key_item_name(ki)}」を削除（徽章は所属国を変えると失われます）"))
 
     # ------------------------------------------------------------- missions
     def _mission_log(self, log):
         log = int(log)
         if log not in self.rules.missions:
-            raise EditError(f"Mission log {log} is not in this world's era (or not editable here).")
+            raise EditError(i18n.L(f"Mission log {log} is not in this world's era (or not editable here).",
+                                   f"ミッション {log} は、このワールドの時代設定にはありません（またはここでは編集できません）。"))
         if log <= 2 and log != self.c.nation:
-            raise EditError(f"{self.c.name} serves {R.NATIONS[self.c.nation] if 0 <= self.c.nation <= 2 else 'no nation'}: "
-                            f"only its own nation's missions can be done. Change allegiance first.")
+            raise EditError(i18n.L(f"{self.c.name} serves {R.nation_name(self.c.nation) if 0 <= self.c.nation <= 2 else 'no nation'}: "
+                                   f"only its own nation's missions can be done. Change allegiance first.",
+                                   f"{self.c.name}の所属国：{R.nation_name(self.c.nation)}。ミッションは自分の所属国のものしか"
+                                   f"進められません。先に所属国を変えてください。"))
         return log, mission_steps(self.rules, log)
 
     def mission_progress(self, log):
@@ -1092,9 +1274,9 @@ class Editor:
         log, steps = self._mission_log(log)
         done = int(done)
         if not 0 <= done <= len(steps):
-            raise EditError(f"That log has {len(steps)} missions.")
+            raise EditError(i18n.L(f"That log has {len(steps)} missions.", f"このミッションの数は{len(steps)}です。"))
         c = self.c
-        logname = self.rules.mission_logs[log]
+        logname = self.rules.mission_log_name(log)
         changed = []
         for i, m in enumerate(steps):
             want = i < done
@@ -1109,27 +1291,40 @@ class Editor:
         nxt = R.MISSION_NONE if log <= 2 or done >= len(steps) else steps[done]["id"]
         if not changed and c.mission_current(log) == nxt:
             return
-        last = f"{steps[done - 1]['number']} {steps[done - 1]['name']}" if done else "none"
-        self.change(f"{logname} missions: done through {last} ({done} of {len(steps)}; their progress variables are cleared).")
+        if i18n.is_ja():
+            last = f"{steps[done - 1]['number']} {self.rules.mission_name(log, steps[done - 1])}" if done else ""
+            self.change(f"ミッション（{logname}）：{last}まで完了（{len(steps)}個中{done}個、進行状況の変数は消去されます）"
+                        if done else f"ミッション（{logname}）：すべて未完了に戻す（進行状況の変数は消去されます）")
+        else:
+            last = f"{steps[done - 1]['number']} {steps[done - 1]['name']}" if done else "none"
+            self.change(f"{logname} missions: done through {last} ({done} of {len(steps)}; their progress variables are cleared).")
         if c.mission_current(log) != nxt:
             c.set_mission_current(log, nxt)
-            self.auto("No nation mission under way: take the next one from a gate guard." if log <= 2 else
-                      f"Current mission: {steps[done]['number']} {steps[done]['name']}." if done < len(steps) else
-                      "Current mission: none, the story is done.")
+            if i18n.is_ja():
+                self.auto("進行中の国のミッションはありません。次のミッションは門番から受けてください。" if log <= 2 else
+                          f"進行中のミッション：{steps[done]['number']} {self.rules.mission_name(log, steps[done])}"
+                          if done < len(steps) else "進行中のミッション：なし（ストーリーはすべて完了）")
+            else:
+                self.auto("No nation mission under way: take the next one from a gate guard." if log <= 2 else
+                          f"Current mission: {steps[done]['number']} {steps[done]['name']}." if done < len(steps) else
+                          "Current mission: none, the story is done.")
         for m in steps[:done]:
             if m["title"]:
-                self._title(m["title"], f" ({m['name']})")
+                self._title(m["title"], i18n.L(f" ({m['name']})", f"（{self.rules.mission_name(log, m)}）"))
         if log <= 2:
             rank = max([m["rank"] for m in steps[:done] if m["rank"]] + [1])
             if c.ranks[log] != rank:
-                self.auto(f"{R.NATIONS[log]} rank {c.ranks[log]} -> {rank} (it comes with those missions).")
+                self.auto(i18n.L(f"{R.nation_name(log)} rank {c.ranks[log]} -> {rank} (it comes with those missions).",
+                                 f"{R.nation_name(log)}のランク {c.ranks[log]} → {rank}（これらのミッションで上がるもの）"))
                 c.ranks[log] = rank
                 if c.rank_points:
                     c.rank_points = 0
-                    self.auto("Rank points reset to 0.")
+                    self.auto(i18n.L("Rank points reset to 0.", "ランクポイントを0に戻す"))
         if any(m["key_items"] for m in changed):
-            self.warn("Mission key items are not given or taken: most are used up later in the story. Give the ones "
-                      "you want in Key Items.")
+            self.warn(i18n.L("Mission key items are not given or taken: most are used up later in the story. Give the ones "
+                             "you want in Key Items.",
+                             "ミッションのだいじなものは追加も削除もしません（多くはストーリーの後半で使われてなくなります）。"
+                             "必要なものは「だいじなもの」で追加してください。"))
 
     # ------------------------------------------------------------- merits
     def _merit(self, mid):
@@ -1137,28 +1332,41 @@ class Editor:
             for m in cat["merits"]:
                 if int(mid) == m["id"]:
                     return cat, m
-        raise EditError(f"Merit {mid} is not in this world's era.")
+        raise EditError(i18n.L(f"Merit {mid} is not in this world's era.",
+                               f"メリットポイント {mid} は、このワールドの時代設定にはありません。"))
+
+    def _merit_level_text(self):
+        """The refusal and label of the 'merit points come at the level cap' requirement."""
+        top = self.rules.max_level
+        return (i18n.L(f"Merit points are earned at level {top}: no job of {self.c.name} is there yet. "
+                       f"Raise one in this batch, or bypass the requirement.",
+                       f"メリットポイントはレベル{top}で稼ぐものですが、{self.c.name}にはまだそのレベルのジョブがありません。"
+                       f"この変更予定の中でジョブのレベルを上げるか、条件を無視してください。"),
+                i18n.L(f"merit points come at level {top}.", f"メリットポイントはレベル{top}から稼げます。"))
 
     def set_merit(self, mid, upgrades):
         cat, m = self._merit(mid)
         n = int(upgrades)
         c = self.c
-        name = R.merit_name(m["key"])
+        name = self.rules.merit_label(m)
         if n == c.merits.get(m["id"], 0):
             return
         if not 0 <= n <= m["max"]:
-            raise EditError(f"{name} goes from 0 to {m['max']} upgrades in this era.")
+            raise EditError(i18n.L(f"{name} goes from 0 to {m['max']} upgrades in this era.",
+                                   f"この時代設定では、{name}の強化は0〜{m['max']}回です。"))
         used = sum(c.merits.get(x["id"], 0) for x in cat["merits"] if x["id"] != m["id"]) + n
         if used > cat["max"]:
-            raise EditError(f"The {R.merit_category_name(cat)} merits share {cat['max']} upgrades in this era: {name} {n} "
-                            f"would make {used}. Lower another one first.")
+            group = self.rules.merit_category_label(cat)
+            raise EditError(i18n.L(f"The {group} merits share {cat['max']} upgrades in this era: {name} {n} "
+                                   f"would make {used}. Lower another one first.",
+                                   f"この時代設定では、{group}のメリットポイントは合わせて{cat['max']}回まで強化できます。"
+                                   f"{name}を{n}にすると{used}回になります。先にほかを下げてください。"))
         if n > c.merits.get(m["id"], 0):
-            self._need_level("merit_level", self.rules.max_level,
-                             f"Merit points are earned at level {self.rules.max_level}: no job of {c.name} is there yet. "
-                             f"Raise one in this batch, or bypass the requirement.",
-                             f"merit points come at level {self.rules.max_level}.")
-        self.change(f"Merit {name}: {c.merits.get(m['id'], 0)} -> {n} upgrade{'s' if n != 1 else ''}"
-                    f"{' (the merit points it costs are not taken)' if n > c.merits.get(m['id'], 0) else ''}.")
+            self._need_level("merit_level", self.rules.max_level, *self._merit_level_text())
+        self.change(i18n.L(f"Merit {name}: {c.merits.get(m['id'], 0)} -> {n} upgrade{'s' if n != 1 else ''}"
+                           f"{' (the merit points it costs are not taken)' if n > c.merits.get(m['id'], 0) else ''}.",
+                           f"メリットポイント「{name}」：強化 {c.merits.get(m['id'], 0)} → {n}"
+                           f"{'（消費するメリットポイントは差し引きません）' if n > c.merits.get(m['id'], 0) else ''}"))
         if n:
             c.merits[m["id"]] = n
         else:
@@ -1168,23 +1376,22 @@ class Editor:
         points = int(points)
         cap = self.rules.max_merit_points
         if not 0 <= points <= cap:
-            raise EditError(f"Unspent merit points go from 0 to {cap} in this world (map.lua MAX_MERIT_POINTS).")
+            raise EditError(i18n.L(f"Unspent merit points go from 0 to {cap} in this world (map.lua MAX_MERIT_POINTS).",
+                                   f"このワールドの未使用メリットポイントは0〜{cap}です（map.lua の MAX_MERIT_POINTS）。"))
         if points != self.c.merit_points:
             if points > self.c.merit_points:
-                self._need_level("merit_level", self.rules.max_level,
-                                 f"Merit points are earned at level {self.rules.max_level}: no job of {self.c.name} is there "
-                                 f"yet. Raise one in this batch, or bypass the requirement.",
-                                 f"merit points come at level {self.rules.max_level}.")
-            self.change(f"Unspent merit points {self.c.merit_points} -> {points}.")
+                self._need_level("merit_level", self.rules.max_level, *self._merit_level_text())
+            self.change(i18n.L(f"Unspent merit points {self.c.merit_points} -> {points}.",
+                               f"未使用のメリットポイント {self.c.merit_points} → {points}"))
             self.c.merit_points = points
 
     # ------------------------------------------------------------- items and gil
     def set_gil(self, amount):
         amount = int(amount)
         if not 0 <= amount <= R.GIL_MAX:
-            raise EditError(f"Gil goes from 0 to {R.GIL_MAX:,}.")
+            raise EditError(i18n.L(f"Gil goes from 0 to {R.GIL_MAX:,}.", f"ギルは0〜{R.GIL_MAX:,}です。"))
         if amount != self.c.gil:
-            self.change(f"Gil {self.c.gil:,} -> {amount:,}.")
+            self.change(i18n.L(f"Gil {self.c.gil:,} -> {amount:,}.", f"ギル {self.c.gil:,} → {amount:,}"))
             self.c.gil = amount
 
     def _holds(self, itemid):
@@ -1198,40 +1405,49 @@ class Editor:
         c = self.c
         sender = str(sender or "").strip() or R.DELIVERY_SENDER
         if not SENDER_NAME.match(sender):
-            raise EditError("A sender's name is 1-15 letters, digits, spaces, ' or -.")
+            raise EditError(i18n.L("A sender's name is 1-15 letters, digits, spaces, ' or -.",
+                                   "差出人の名前は1〜15文字で、使えるのは英字・数字・スペース・「'」・「-」です。"))
         qty = int(qty)
         self._delivery_tidy()
         shown_before = sum(1 for d in c.delivery if d["box"] == R.DELIVERY_IN)
         if str(itemid).lower() in ("gil", str(R.GIL_ITEM)):
             if not 1 <= qty <= R.GIL_MAX:
-                raise EditError(f"Send 1 to {R.GIL_MAX:,} gil.")
+                raise EditError(i18n.L(f"Send 1 to {R.GIL_MAX:,} gil.", f"送れるギルは1〜{R.GIL_MAX:,}です。"))
             self._delivery_fits(1)
             c.delivery.append({"box": R.DELIVERY_IN, "slot": None, "item": R.GIL_ITEM, "qty": qty, "senderid": 0,
                                "sender": sender, "extra": None, "new": True})
-            self.change(f"{qty:,} gil sent to the delivery box, from {sender}.")
+            self.change(i18n.L(f"{qty:,} gil sent to the delivery box, from {sender}.",
+                               f"{qty:,}ギルをポストに送る（差出人：{sender}）"))
             stacks = 1
         else:
             item = self.cat.item(self.conn, itemid)
             if item is None:
-                raise EditError(f"There is no item {itemid}.")
-            name = R.pretty(item["name"])
+                raise EditError(i18n.L(f"There is no item {itemid}.", f"アイテム {itemid} は存在しません。"))
+            name = R.item_name(item["id"], R.pretty(item["name"]))
             why = item_refusal(self.rules, item)
             if why:
-                raise EditError(f"{name} can't be sent: "
-                                f"{'it is a currency (send gil instead)' if why.startswith('currency') else why}.")
+                currency = _is_currency(item)          # (item_refusal's first reason)
+                raise EditError(i18n.L(f"{name} can't be sent: "
+                                       f"{'it is a currency (send gil instead)' if currency else why}.",
+                                       f"{name}は送れません：{'通貨です（代わりにギルを送ってください）' if currency else why}。"))
             if qty < 1:
-                raise EditError("Send at least one.")
+                raise EditError(i18n.L("Send at least one.", "1個以上送ってください。"))
             if item["flags"] & R.ITEM_FLAG_RARE:
                 have = self._holds(item["id"])
                 self._require(f"rare:{item['id']}", qty == 1 and not have,
-                              f"{name} is Rare: a character can hold only one"
-                              f"{f' and {c.name} already has one (or one waits in the box)' if have else ''}. The game "
-                              f"won't hand out a second from the box. Bypass the requirement to send it anyway.",
-                              f"{name} is Rare (a character normally holds only one).")
+                              i18n.L(f"{name} is Rare: a character can hold only one"
+                                     f"{f' and {c.name} already has one (or one waits in the box)' if have else ''}. The game "
+                                     f"won't hand out a second from the box. Bypass the requirement to send it anyway.",
+                                     f"{name}はRareアイテムで、1人1個しか持てません"
+                                     f"{f'（{c.name}はすでに持っているか、ポストに届いています）' if have else ''}。ゲームでは"
+                                     f"ポストから2個目を受け取れません。それでも送るには、条件を無視してください。"),
+                              i18n.L(f"{name} is Rare (a character normally holds only one).",
+                                     f"{name}はRareです（通常は1人1個まで）。"))
             stack = item["stack"]
             stacks = -(-qty // stack)
             if stacks > R.DELIVERY_MAX_STACKS:
-                raise EditError(f"That's {stacks} stacks of {name}: send at most {R.DELIVERY_MAX_STACKS} at a time.")
+                raise EditError(i18n.L(f"That's {stacks} stacks of {name}: send at most {R.DELIVERY_MAX_STACKS} at a time.",
+                                       f"{name}が{stacks}スタックになります。一度に送れるのは{R.DELIVERY_MAX_STACKS}スタックまでです。"))
             self._delivery_fits(stacks)
             charges = self.cat.charges.get(item["id"])
             left = qty
@@ -1243,13 +1459,23 @@ class Editor:
                 c.delivery.append({"box": R.DELIVERY_IN, "slot": None, "item": item["id"], "qty": put, "senderid": 0,
                                    "sender": sender, "extra": bytes(extra), "new": True})
                 left -= put
-            self.change(f"{qty} x {name} sent to the delivery box, from {sender}"
-                        f"{f' ({stacks} stacks)' if stacks > 1 else ''}.")
+            self.change(i18n.L(f"{qty} x {name} sent to the delivery box, from {sender}"
+                               f"{f' ({stacks} stacks)' if stacks > 1 else ''}.",
+                               f"{name} ×{qty}をポストに送る（差出人：{sender}{f'、{stacks}スタック' if stacks > 1 else ''}）"))
             if item["flags"] & R.ITEM_FLAG_EX:
-                self.warn(f"{name} is Ex: it can't be traded away again.")
+                self.warn(i18n.L(f"{name} is Ex: it can't be traded away again.",
+                                 f"{name}はExアイテムです。ほかの人には渡せなくなります。"))
         if shown_before + stacks > R.DELIVERY_SHOWN and not getattr(self, "_box_noted", False):
             self._box_noted = True
-            self.auto(f"The delivery box shows {R.DELIVERY_SHOWN} at a time: the rest wait and move up as the box empties.")
+            self.auto(i18n.L(f"The delivery box shows {R.DELIVERY_SHOWN} at a time: the rest wait and move up as the box empties.",
+                             f"ポストに表示されるのは一度に{R.DELIVERY_SHOWN}件までです。残りは待機して、空きができると繰り上がります。"))
+
+    def _sender_warning(self, row):
+        """The warning for a delivery that came from a character of this world."""
+        self.warn(i18n.L(f"{row['sender'] or 'The sender'} is a character of this world: their own outgoing box may still "
+                         f"list it as sent.",
+                         f"{row['sender'] or '差出人'}はこのワールドのキャラクターです。その人の送信済みの一覧には、"
+                         f"送ったものとして残っている場合があります。"))
 
     def delivery_remove(self, slot):
         row = next((d for d in self.c.delivery if d["box"] == R.DELIVERY_IN and d.get("orig") == int(slot)), None)
@@ -1258,20 +1484,22 @@ class Editor:
         self.c.delivery.remove(row)
         self._delivery_tidy()
         if row["item"] == R.GIL_ITEM:
-            what = f"{row['qty']:,} gil"
+            what = i18n.L(f"{row['qty']:,} gil", f"{row['qty']:,}ギル")
         else:
             item = self.cat.item(self.conn, row["item"])
-            what = f"{row['qty']} x {R.pretty(item['name']) if item else row['item']}"
-        self.change(f"{what} from {row['sender'] or 'someone'} taken out of the delivery box (gone, not put in a bag).")
+            name = R.item_name(row["item"], R.pretty(item["name"])) if item else row["item"]
+            what = i18n.L(f"{row['qty']} x {name}", f"{name} ×{row['qty']}")
+        self.change(i18n.L(f"{what} from {row['sender'] or 'someone'} taken out of the delivery box (gone, not put in a bag).",
+                           f"ポストの{what}（差出人：{row['sender'] or '不明'}）を削除（かばんには入らず、なくなります）"))
         if row["senderid"]:
-            self.warn(f"{row['sender'] or 'The sender'} is a character of this world: their own outgoing box may still "
-                      f"list it as sent.")
+            self._sender_warning(row)
 
     def _delivery_what(self, row):
         if row["item"] == R.GIL_ITEM:
-            return f"{row['qty']:,} gil"
+            return i18n.L(f"{row['qty']:,} gil", f"{row['qty']:,}ギル")
         item = self.cat.item(self.conn, row["item"])
-        return f"{row['qty']} x {R.pretty(item['name']) if item else row['item']}"
+        name = R.item_name(row["item"], R.pretty(item["name"])) if item else row["item"]
+        return i18n.L(f"{row['qty']} x {name}", f"{name} ×{row['qty']}")
 
     def _delivery_incoming(self):
         """What waits in the incoming box (not what this batch sends), shown first, then in the order it waits."""
@@ -1280,10 +1508,14 @@ class Editor:
     def _delivery_bag(self, container):
         container = int(container)
         if container not in R.CONTAINERS:
-            raise EditError("Pick one of the character's bags.")
+            raise EditError(i18n.L("Pick one of the character's bags.", "キャラクターのかばん類から選んでください。"))
         if self.c.bag_sizes.get(container, 0) <= 0:
-            raise EditError(f"{self.c.name} has no {R.CONTAINERS[container][0]} (it isn't open for this character).")
+            raise EditError(self._no_bag_text(container))
         return container
+
+    def _no_bag_text(self, container):
+        return i18n.L(f"{self.c.name} has no {R.container_name(container)} (it isn't open for this character).",
+                      f"{self.c.name}は{R.container_name(container)}を使えません（このキャラクターではまだ開放されていません）。")
 
     def _delivery_rare_held(self, row):
         """The item's name, if it is Rare and the character holds one in a bag already."""
@@ -1291,7 +1523,7 @@ class Editor:
             return None
         item = self.cat.item(self.conn, row["item"])
         if item and item["flags"] & R.ITEM_FLAG_RARE and any(r["item"] == row["item"] for r in self.c.items.values()):
-            return R.pretty(item["name"])
+            return R.item_name(row["item"], R.pretty(item["name"]))
         return None
 
     def _delivery_put(self, row, container):
@@ -1300,7 +1532,7 @@ class Editor:
         c = self.c
         if row["item"] == R.GIL_ITEM:
             if c.gil + row["qty"] > R.GIL_MAX:
-                return f"{c.name} would go past {R.GIL_MAX:,} gil"
+                return i18n.L(f"{c.name} would go past {R.GIL_MAX:,} gil", f"{c.name}の所持ギルが{R.GIL_MAX:,}を超えてしまいます")
             c.gil += row["qty"]
             return None
         item = self.cat.item(self.conn, row["item"])
@@ -1320,7 +1552,7 @@ class Editor:
             used = {s for (loc, s) in c.items if loc == container} | ({0} if container == 0 else set())
             slot = next((s for s in range(1, c.bag_sizes.get(container, 0) + 1) if s not in used), None)
             if slot is None:
-                return f"the {R.CONTAINERS[container][0]} is full"
+                return i18n.L(f"the {R.container_name(container)} is full", f"{R.container_name(container)}がいっぱいです")
         for r, put in tops:
             r["qty"] += put
         if slot is not None:
@@ -1338,18 +1570,24 @@ class Editor:
         rare = self._delivery_rare_held(row)
         if rare:
             self._require(f"rare:{row['item']}", False,
-                          f"{rare} is Rare and {c.name} already has one: the game won't hand out a second. Bypass the "
-                          f"requirement to collect it anyway.", f"{rare} is Rare (a character normally holds only one).")
+                          i18n.L(f"{rare} is Rare and {c.name} already has one: the game won't hand out a second. Bypass the "
+                                 f"requirement to collect it anyway.",
+                                 f"{rare}はRareアイテムで、{c.name}はすでに持っています。ゲームでは2個目を受け取れません。"
+                                 f"それでも受け取るには、条件を無視してください。"),
+                          i18n.L(f"{rare} is Rare (a character normally holds only one).",
+                                 f"{rare}はRareです（通常は1人1個まで）。"))
         why = self._delivery_put(row, container)
         if why:
-            raise EditError(f"{what} can't be collected: {why}.")
+            raise EditError(i18n.L(f"{what} can't be collected: {why}.", f"{what}を受け取れません：{why}。"))
         c.delivery.remove(row)
         self._delivery_tidy()
-        self.change(f"{what} from {row['sender'] or 'someone'} collected from the delivery box into "
-                    f"{f'the gil ({c.gil:,} now)' if row['item'] == R.GIL_ITEM else 'the ' + R.CONTAINERS[container][0]}.")
+        gil = row["item"] == R.GIL_ITEM
+        self.change(i18n.L(f"{what} from {row['sender'] or 'someone'} collected from the delivery box into "
+                           f"{f'the gil ({c.gil:,} now)' if gil else 'the ' + R.container_name(container)}.",
+                           f"ポストから{what}（差出人：{row['sender'] or '不明'}）を受け取り、"
+                           f"{f'所持ギルに加える（現在 {c.gil:,}ギル）' if gil else R.container_name(container) + 'に入れる'}"))
         if row["senderid"]:
-            self.warn(f"{row['sender'] or 'The sender'} is a character of this world: their own outgoing box may still "
-                      f"list it as sent.")
+            self._sender_warning(row)
 
     def delivery_collect_all(self, container=0, slots=None):
         """Takes every delivery (or those numbered in `slots`) out of the box, as far as there is room. What doesn't fit,
@@ -1376,14 +1614,18 @@ class Editor:
             by_char = by_char or bool(row["senderid"])
         if got:
             self._delivery_tidy()
-            self.change(f"{got} deliver{'ies' if got != 1 else 'y'} collected from the delivery box into the "
-                        f"{R.CONTAINERS[container][0]}{f' ({gil:,} gil of it into the gil, {c.gil:,} now)' if gil else ''}.")
+            self.change(i18n.L(f"{got} deliver{'ies' if got != 1 else 'y'} collected from the delivery box into the "
+                               f"{R.container_name(container)}{f' ({gil:,} gil of it into the gil, {c.gil:,} now)' if gil else ''}.",
+                               f"ポストから{got}件を受け取り、{R.container_name(container)}に入れる"
+                               f"{f'（うち{gil:,}ギルは所持ギルへ。現在 {c.gil:,}ギル）' if gil else ''}"))
         for why, n in stays.items():
-            self.warn(f"{n} deliver{'ies' if n != 1 else 'y'} stay in the delivery box: {why}.")
+            self.warn(i18n.L(f"{n} deliver{'ies' if n != 1 else 'y'} stay in the delivery box: {why}.",
+                             f"{n}件はポストに残ります：{why}"))
         if rares:
-            self.warn(f"Stays in the delivery box (Rare, and {c.name} already has one): {', '.join(sorted(set(rares)))}.")
+            self.warn(i18n.L(f"Stays in the delivery box (Rare, and {c.name} already has one): {', '.join(sorted(set(rares)))}.",
+                             f"ポストに残るもの（Rareで、{c.name}がすでに持っています）：{'、'.join(sorted(set(rares)))}"))
         if by_char:
-            self.warn("Some of it came from characters of this world: their own outgoing boxes may still list it as sent.")
+            self.warn(self._from_chars_text())
 
     def delivery_remove_all(self, slots=None):
         """Deletes every delivery (or those numbered in `slots`) from the box, without putting them anywhere."""
@@ -1398,10 +1640,17 @@ class Editor:
             c.delivery.remove(d)
         self._delivery_tidy()
         gil = sum(d["qty"] for d in rows if d["item"] == R.GIL_ITEM)
-        self.change(f"{len(rows)} deliver{'ies' if len(rows) != 1 else 'y'} taken out of the delivery box (gone, not put "
-                    f"in a bag){f', {gil:,} gil among them' if gil else ''}.")
+        self.change(i18n.L(f"{len(rows)} deliver{'ies' if len(rows) != 1 else 'y'} taken out of the delivery box (gone, not put "
+                           f"in a bag){f', {gil:,} gil among them' if gil else ''}.",
+                           f"ポストから{len(rows)}件を削除（かばんには入らず、なくなります{f'。うち{gil:,}ギル' if gil else ''}）"))
         if any(d["senderid"] for d in rows):
-            self.warn("Some of it came from characters of this world: their own outgoing boxes may still list it as sent.")
+            self.warn(self._from_chars_text())
+
+    @staticmethod
+    def _from_chars_text():
+        return i18n.L("Some of it came from characters of this world: their own outgoing boxes may still list it as sent.",
+                      "このワールドのキャラクターから届いたものがあります。その人たちの送信済みの一覧には、送ったものとして"
+                      "残っている場合があります。")
 
     def _delivery_tidy(self, quiet=False):
         """Numbers what waits behind the 8 shown from 8 up again, with no gaps. The server's trigger numbers each new
@@ -1417,8 +1666,10 @@ class Editor:
                 moved += 1
         if unreadable and not quiet and not getattr(self, "_tidy_noted", False):     # closing up after a take: said nothing
             self._tidy_noted = True
-            self.auto(f"The {len(waiting)} item{'s' if len(waiting) != 1 else ''} waiting in the delivery box renumbered "
-                      f"from {R.DELIVERY_SHOWN} up (the server can read only up to {R.DELIVERY_SLOT_MAX}).")
+            self.auto(i18n.L(f"The {len(waiting)} item{'s' if len(waiting) != 1 else ''} waiting in the delivery box renumbered "
+                             f"from {R.DELIVERY_SHOWN} up (the server can read only up to {R.DELIVERY_SLOT_MAX}).",
+                             f"ポストで待機中の{len(waiting)}件を{R.DELIVERY_SHOWN}番から振り直す"
+                             f"（サーバーが読めるのは{R.DELIVERY_SLOT_MAX}番まで）"))
         return moved, len(waiting)
 
     def _delivery_fits(self, rows):
@@ -1429,24 +1680,33 @@ class Editor:
         room = R.DELIVERY_SLOT_MAX - top - sum(1 for d in incoming if d.get("new"))
         if rows > room:
             if room <= 0:
-                raise EditError(f"The delivery box has no room left: the server reads its numbers only up to "
-                                f"{R.DELIVERY_SLOT_MAX}. Collect the auction gil or take items out first.")
-            raise EditError(f"That's {rows} deliveries, and the box has room for {room} more (the server reads its "
-                            f"numbers only up to {R.DELIVERY_SLOT_MAX}). Send less, or collect the auction gil or take "
-                            f"items out first.")
+                raise EditError(i18n.L(f"The delivery box has no room left: the server reads its numbers only up to "
+                                       f"{R.DELIVERY_SLOT_MAX}. Collect the auction gil or take items out first.",
+                                       f"ポストに空きがありません（サーバーが読める番号は{R.DELIVERY_SLOT_MAX}まで）。"
+                                       f"先に競売の売上ギルを受け取るか、アイテムを取り出してください。"))
+            raise EditError(i18n.L(f"That's {rows} deliveries, and the box has room for {room} more (the server reads its "
+                                   f"numbers only up to {R.DELIVERY_SLOT_MAX}). Send less, or collect the auction gil or take "
+                                   f"items out first.",
+                                   f"{rows}件になりますが、ポストにはあと{room}件しか入りません（サーバーが読める番号は"
+                                   f"{R.DELIVERY_SLOT_MAX}まで）。数を減らすか、先に競売の売上ギルを受け取るか、アイテムを"
+                                   f"取り出してください。"))
 
     def _delivery_still_too_many(self):
         last = max((d["slot"] for d in self.c.delivery if d["box"] == R.DELIVERY_IN and not d.get("new")), default=0)
         if last > R.DELIVERY_SLOT_MAX:
-            self.warn(f"Even renumbered, {last - R.DELIVERY_SLOT_MAX} waiting item(s) are numbered past "
-                      f"{R.DELIVERY_SLOT_MAX}, where the server can't read them: collect the auction gil or take "
-                      f"items out to make room.")
+            self.warn(i18n.L(f"Even renumbered, {last - R.DELIVERY_SLOT_MAX} waiting item(s) are numbered past "
+                             f"{R.DELIVERY_SLOT_MAX}, where the server can't read them: collect the auction gil or take "
+                             f"items out to make room.",
+                             f"振り直しても、待機中の{last - R.DELIVERY_SLOT_MAX}件が{R.DELIVERY_SLOT_MAX}番を超えていて、"
+                             f"サーバーが読めません。競売の売上ギルを受け取るか、アイテムを取り出して空きを作ってください。"))
 
     def delivery_renumber(self):
         moved, waiting = self._delivery_tidy(quiet=True)
         if moved:
-            self.change(f"Delivery box renumbered: the {waiting} waiting item{'s' if waiting != 1 else ''} now go from "
-                        f"{R.DELIVERY_SHOWN} to {R.DELIVERY_SHOWN + waiting - 1}.")
+            self.change(i18n.L(f"Delivery box renumbered: the {waiting} waiting item{'s' if waiting != 1 else ''} now go from "
+                               f"{R.DELIVERY_SHOWN} to {R.DELIVERY_SHOWN + waiting - 1}.",
+                               f"ポストの番号を振り直す：待機中の{waiting}件を{R.DELIVERY_SHOWN}〜"
+                               f"{R.DELIVERY_SHOWN + waiting - 1}番に"))
             self._delivery_still_too_many()
 
     def delivery_collect_gil(self):
@@ -1457,39 +1717,45 @@ class Editor:
             return
         total = sum(d["qty"] for d in rows)
         if c.gil + total > R.GIL_MAX:
-            raise EditError(f"That's {total:,} gil, and {c.name} would go past {R.GIL_MAX:,}. Spend or lower the gil first.")
+            raise EditError(i18n.L(f"That's {total:,} gil, and {c.name} would go past {R.GIL_MAX:,}. Spend or lower the gil first.",
+                                   f"{total:,}ギルになり、{c.name}の所持ギルが{R.GIL_MAX:,}を超えてしまいます。"
+                                   f"先にギルを使うか、減らしてください。"))
         for d in rows:
             c.delivery.remove(d)
         old = c.gil
         c.gil += total
-        self.change(f"{total:,} gil from {len(rows)} deliver{'ies' if len(rows) != 1 else 'y'} (auction sales) collected "
-                    f"from the delivery box: gil {old:,} -> {c.gil:,}.")
+        self.change(i18n.L(f"{total:,} gil from {len(rows)} deliver{'ies' if len(rows) != 1 else 'y'} (auction sales) collected "
+                           f"from the delivery box: gil {old:,} -> {c.gil:,}.",
+                           f"ポストから{len(rows)}件分の{total:,}ギル（競売の売上）を受け取る：所持ギル {old:,} → {c.gil:,}"))
         self._delivery_tidy()
         self._delivery_still_too_many()
 
     def add_item(self, itemid, qty, container):
         container, qty = int(container), int(qty)
         if container not in R.CONTAINERS:
-            raise EditError("Pick one of the character's bags.")
-        label = R.CONTAINERS[container][0]
+            raise EditError(i18n.L("Pick one of the character's bags.", "キャラクターのかばん類から選んでください。"))
+        label = R.container_name(container)
         size = self.c.bag_sizes.get(container, 0)
         if size <= 0:
-            raise EditError(f"{self.c.name} has no {label} (it isn't open for this character).")
+            raise EditError(self._no_bag_text(container))
         item = self.cat.item(self.conn, itemid)
         if item is None:
-            raise EditError(f"There is no item {itemid}.")
+            raise EditError(i18n.L(f"There is no item {itemid}.", f"アイテム {itemid} は存在しません。"))
+        name = R.item_name(item["id"], R.pretty(item["name"]))
         why = item_refusal(self.rules, item)
         if why:
-            raise EditError(f"{R.pretty(item['name'])} can't be given: {why}.")
+            raise EditError(i18n.L(f"{name} can't be given: {why}.", f"{name}は渡せません：{why}。"))
         if qty < 1:
-            raise EditError("Give at least one.")
+            raise EditError(i18n.L("Give at least one.", "1個以上にしてください。"))
         if item["flags"] & R.ITEM_FLAG_RARE:
-            name = R.pretty(item["name"])
             have = self._holds(item["id"])
             self._require(f"rare:{item['id']}", qty == 1 and not have,
-                          f"{name} is Rare: a character can hold only one"
-                          f"{f' and {self.c.name} already has one' if have else ''}. Bypass the requirement to hold more.",
-                          f"{name} is Rare (a character normally holds only one).")
+                          i18n.L(f"{name} is Rare: a character can hold only one"
+                                 f"{f' and {self.c.name} already has one' if have else ''}. Bypass the requirement to hold more.",
+                                 f"{name}はRareアイテムで、1人1個しか持てません{f'（{self.c.name}はすでに持っています）' if have else ''}。"
+                                 f"2個以上持たせるには、条件を無視してください。"),
+                          i18n.L(f"{name} is Rare (a character normally holds only one).",
+                                 f"{name}はRareです（通常は1人1個まで）。"))
         stack = item["stack"]
         left = qty
         rows = self.c.items
@@ -1506,7 +1772,8 @@ class Editor:
         free = [s for s in range(1, size + 1) if s not in used]
         need = -(-left // stack)
         if need > len(free):
-            raise EditError(f"Not enough room in the {label}: {need} free slot(s) needed, {len(free)} free.")
+            raise EditError(i18n.L(f"Not enough room in the {label}: {need} free slot(s) needed, {len(free)} free.",
+                                   f"{label}の空きが足りません：{need}枠必要ですが、空きは{len(free)}枠です。"))
         charges = self.cat.charges.get(item["id"])
         for slot in free[:need]:
             put = min(stack, left)
@@ -1515,9 +1782,10 @@ class Editor:
                 extra[1] = min(255, charges)          # a usable item starts with its charges (byte 1)
             rows[(container, slot)] = {"item": item["id"], "qty": put, "extra": bytes(extra)}
             left -= put
-        self.change(f"{qty} x {R.pretty(item['name'])} put in the {label}.")
+        self.change(i18n.L(f"{qty} x {name} put in the {label}.", f"{name} ×{qty}を{label}に入れる"))
         if item["flags"] & R.ITEM_FLAG_EX:
-            self.warn(f"{R.pretty(item['name'])} is Ex: it can't be traded away again.")
+            self.warn(i18n.L(f"{name} is Ex: it can't be traded away again.",
+                             f"{name}はExアイテムです。ほかの人には渡せなくなります。"))
 
     def remove_item(self, container, slot):
         key = (int(container), int(slot))
@@ -1526,21 +1794,25 @@ class Editor:
             return
         for eslot, where in list(self.c.equip.items()):
             if where == key:
-                self._unequip(eslot, "it is being removed")
+                self._unequip(eslot, i18n.L("it is being removed", "アイテムを削除するため"))
         del self.c.items[key]
         item = self.cat.item(self.conn, row["item"])
-        self.change(f"{row['qty']} x {R.pretty(item['name']) if item else row['item']} removed from the "
-                    f"{R.CONTAINERS.get(key[0], ('bag',))[0]}.")
+        name = R.item_name(row["item"], R.pretty(item["name"])) if item else row["item"]
+        self.change(i18n.L(f"{row['qty']} x {name} removed from the {R.container_name(key[0])}.",
+                           f"{name} ×{row['qty']}を{R.container_name(key[0])}から削除"))
 
     def _unequip(self, eslot, why):
+        """Takes off the gear in a slot; why: the reason, in the editor's language."""
         c = self.c
         if eslot in c.equip:
             del c.equip[eslot]
             if eslot in R.EQUIP_LOOK:
                 col, empty = R.EQUIP_LOOK[eslot]
                 c.look[col] = empty
-            slot = R.EQUIP_SLOTS[eslot] if 0 <= eslot < len(R.EQUIP_SLOTS) else f"slot {eslot}"
-            self.auto(f"{slot[:1].upper() + slot[1:]} gear taken off ({why}).")
+            known = 0 <= eslot < len(R.EQUIP_SLOTS)
+            slot = R.EQUIP_SLOTS[eslot] if known else f"slot {eslot}"
+            self.auto(i18n.L(f"{slot[:1].upper() + slot[1:]} gear taken off ({why}).",
+                             f"{EQUIP_SLOTS_JA[eslot] if known else f'スロット{eslot}'}の装備を外す（{why}）"))
 
     def check_gear(self):
         """Takes off what the main job and level can no longer wear (as the server would at login)."""
@@ -1548,56 +1820,64 @@ class Editor:
         for eslot, where in sorted(c.equip.items()):
             row = c.items.get(where)
             if row is None:
-                self._unequip(eslot, "the item is gone")
+                self._unequip(eslot, i18n.L("the item is gone", "アイテムがなくなったため"))
                 continue
             item = self.cat.item(self.conn, row["item"])
             if item is None or item["level"] is None:
                 continue
+            name = R.item_name(item["id"], R.pretty(item["name"]))
             if item["jobs"] is not None and not item["jobs"] >> (c.mjob - 1) & 1:
-                self._unequip(eslot, f"{R.JOBS[c.mjob - 1]} can't wear {R.pretty(item['name'])}")
+                self._unequip(eslot, i18n.L(f"{R.job_short(c.mjob)} can't wear {name}",
+                                            f"{R.job_name(c.mjob)}は{name}を装備できないため"))
             elif item["level"] > c.mlvl:
-                self._unequip(eslot, f"{R.pretty(item['name'])} needs level {item['level']}")
+                self._unequip(eslot, i18n.L(f"{name} needs level {item['level']}",
+                                            f"{name}の装備にはレベル{item['level']}が必要なため"))
 
     # ------------------------------------------------------------- fame, key items, titles
     def set_fame(self, area, level=None, points=None):
         col = next((a[2] for a in R.FAME_AREAS if a[0] == area), None)
         if col is None:
-            raise EditError("Fame can be set for San d'Oria, Bastok, Windurst and Norg (Jeuno and Selbina/Rabao "
-                            "follow from the three nations).")
+            areas = [R.fame_area_name(a[0]) for a in R.FAME_AREAS]
+            raise EditError(i18n.L("Fame can be set for San d'Oria, Bastok, Windurst and Norg (Jeuno and Selbina/Rabao "
+                                   "follow from the three nations).",
+                                   f"名声を設定できるのは{'・'.join(areas)}です（{R.fame_area_name('Jeuno')}と"
+                                   f"{R.fame_area_name('Selbina/Rabao')}の名声は3国の名声で決まります）。"))
         if points is None:
             level = int(level)
             if not 1 <= level <= 9:
-                raise EditError("Fame levels go from 1 to 9.")
+                raise EditError(i18n.L("Fame levels go from 1 to 9.", "名声レベルは1〜9です。"))
             if self.rules.fame_level(self.c.fame[col]) == level:
                 return
             points = self.rules.fame_points[level - 1]
         points = int(points)
         if not 0 <= points <= 1000:
-            raise EditError("Fame points go from 0 to 1000 here.")
+            raise EditError(i18n.L("Fame points go from 0 to 1000 here.", "ここで設定できる名声ポイントは0〜1000です。"))
         if points != self.c.fame[col]:
-            label = next(a[1] for a in R.FAME_AREAS if a[2] == col)
-            self.change(f"{label} fame {self.c.fame[col]} -> {points} points (level {self.rules.fame_level(points)}).")
+            label = R.fame_area_name(next(a[0] for a in R.FAME_AREAS if a[2] == col))
+            self.change(i18n.L(f"{label} fame {self.c.fame[col]} -> {points} points (level {self.rules.fame_level(points)}).",
+                               f"{label}の名声 {self.c.fame[col]} → {points}ポイント（名声レベル{self.rules.fame_level(points)}）"))
             self.c.fame[col] = points
 
     def set_key_item(self, ki, on):
         ki = int(ki)
         if ki not in self.rules.key_item_names:
-            raise EditError(f"Unknown key item {ki}.")
+            raise EditError(i18n.L(f"Unknown key item {ki}.", f"不明なだいじなものです：{ki}"))
         if self.c.has_key_item(ki) != bool(on):
             self.c.set_key_item(ki, bool(on))
-            self.change(f"Key item '{R.pretty(self.rules.key_item_names[ki])}' {'given' if on else 'taken away'}.")
+            self.change(i18n.L(f"Key item '{R.pretty(self.rules.key_item_names[ki])}' {'given' if on else 'taken away'}.",
+                               f"だいじなもの「{self.rules.key_item_name(ki)}」を{'入手' if on else '削除'}"))
 
     def set_title(self, t, current=False):
         t = int(t)
         if t and t not in self.rules.title_names:
-            raise EditError(f"Unknown title {t}.")
-        name = R.pretty(self.rules.title_names.get(t, "none"))
+            raise EditError(i18n.L(f"Unknown title {t}.", f"不明な称号です：{t}"))
+        name = i18n.L(R.pretty(self.rules.title_names.get(t, "none")), self.rules.title_name(t) if t else "なし")
         if t and not self.c.has_title(t):
             self.c.set_title_bit(t)
-            self.change(f"Title '{name}' earned.")
+            self.change(i18n.L(f"Title '{name}' earned.", f"称号「{name}」を獲得"))
         if current and self.c.title != t:
             self.c.title = t
-            self.change(f"Shown title set to '{name}'.")
+            self.change(i18n.L(f"Shown title set to '{name}'.", f"表示する称号を「{name}」にする"))
 
     # ------------------------------------------------------------- feature unlocks
     def _set_bag_size(self, loc, size, auto=False):
@@ -1606,13 +1886,16 @@ class Editor:
         old = c.bag_sizes.get(loc, 0)
         if size == old:
             return
-        label = R.CONTAINERS[loc][0]
+        label = R.container_name(loc)
         cut = sorted(slot for (l, slot) in c.items if l == loc and slot > size)
         if cut:
-            raise EditError(f"The {label} has items in slot{'s' if len(cut) > 1 else ''} {', '.join(map(str, cut[:6]))}"
-                            f"{'...' if len(cut) > 6 else ''}, past the new size {size}: move or remove them first.")
+            raise EditError(i18n.L(f"The {label} has items in slot{'s' if len(cut) > 1 else ''} {', '.join(map(str, cut[:6]))}"
+                                   f"{'...' if len(cut) > 6 else ''}, past the new size {size}: move or remove them first.",
+                                   f"{label}の{'、'.join(map(str, cut[:6]))}{'など' if len(cut) > 6 else ''}番の枠にアイテムがあり、"
+                                   f"新しいサイズ{size}を超えています。先に移動するか、削除してください。"))
         c.bag_sizes[loc] = size
-        text = f"{label} {'closed' if not size else f'{old} -> {size} slots'}."
+        text = i18n.L(f"{label} {'closed' if not size else f'{old} -> {size} slots'}.",
+                      f"{label}{'を閉じる' if not size else f'：{old} → {size}枠'}")
         self.auto(text) if auto else self.change(text)
 
     def gobbiebag_parts(self, c=None):
@@ -1629,18 +1912,25 @@ class Editor:
         as the quests and !setbag do. A world with a bigger START_INVENTORY never shrinks below it."""
         parts = int(parts)
         if not 0 <= parts <= len(R.GOBBIEBAG):
-            raise EditError(f"The Gobbiebag has {len(R.GOBBIEBAG)} parts.")
+            raise EditError(i18n.L(f"The Gobbiebag has {len(R.GOBBIEBAG)} parts.",
+                                   f"ゴブリンのかばんのクエストは、その1〜その{len(R.GOBBIEBAG)}です。"))
         c = self.c
         newly = [(start, name, fame) for i, (start, name, fame) in enumerate(R.GOBBIEBAG)
                  if i < parts and self.rules.quest("jeuno", name) and c.quest_status(*self.rules.quest("jeuno", name)) != "done"]
         if newly:
             fame = max(f for _s, _n, f in newly)
             jeuno = self.rules.jeuno_fame_level(c.fame)
-            part = next(R.pretty(n) for _s, n, f in newly if f == fame)
+            part_enum = next(n for _s, n, f in newly if f == fame)
+            part = i18n.L(R.pretty(part_enum), self.rules.quest_name(*self.rules.quest("jeuno", part_enum)))
+            nations = "・".join(R.fame_area_name(a[0]) for a in R.FAME_AREAS[:3])
             self._require(f"jeuno_fame:{fame}", jeuno >= fame,
-                          f"{part} needs Jeuno fame level {fame} ({c.name} is at {jeuno}; Jeuno fame follows San d'Oria, "
-                          f"Bastok and Windurst). Raise those in this batch, or bypass the requirement.",
-                          f"{part} needs Jeuno fame level {fame}.")
+                          i18n.L(f"{part} needs Jeuno fame level {fame} ({c.name} is at {jeuno}; Jeuno fame follows San d'Oria, "
+                                 f"Bastok and Windurst). Raise those in this batch, or bypass the requirement.",
+                                 f"「{part}」には{R.fame_area_name('Jeuno')}の名声レベル{fame}が必要です（{c.name}は{jeuno}。"
+                                 f"{R.fame_area_name('Jeuno')}の名声は{nations}の名声で決まります）。この変更予定の中でそれらを"
+                                 f"上げるか、条件を無視してください。"),
+                          i18n.L(f"{part} needs Jeuno fame level {fame}.",
+                                 f"「{part}」には{R.fame_area_name('Jeuno')}の名声レベル{fame}が必要です。"))
         size = max(self.rules.start_inventory, R.BAG_MIN + 5 * parts)
         old_size = c.bag_sizes.get(0, 0)
         self._set_bag_size(0, size)
@@ -1656,20 +1946,27 @@ class Editor:
                 c.set_quest_bits(*q, want)
                 changed = True
         if changed:
-            self.change(f"Gobbiebag: Parts I-{_roman(parts)} complete." if parts else "Gobbiebag: no part done.")
+            if i18n.is_ja():
+                self.change(("ゴブリンのかばん：その1を完了" if parts == 1 else f"ゴブリンのかばん：その1〜その{parts}を完了")
+                            if parts else "ゴブリンのかばん：すべて未完了")
+            else:
+                self.change(f"Gobbiebag: Parts I-{_roman(parts)} complete." if parts else "Gobbiebag: no part done.")
         if size == old_size and changed and size == self.rules.start_inventory:
-            self.warn(f"This world starts every bag at {self.rules.start_inventory} slots, so the parts change only "
-                      f"the quest log.")
+            self.warn(i18n.L(f"This world starts every bag at {self.rules.start_inventory} slots, so the parts change only "
+                             f"the quest log.",
+                             f"このワールドのかばんは最初から{self.rules.start_inventory}枠あるため、変わるのはクエストの記録だけです。"))
 
     def set_mog_locker(self, state, days=None, access=None):
         """Mog Locker lease, as Fubruhn (opens it) and the moogle (bronze pieces extend it) set it."""
         if not self.rules.eras.get("TOAU"):
-            raise EditError("The Mog Locker came with Treasures of Aht Urhgan, which is off in this world.")
+            raise EditError(i18n.L("The Mog Locker came with Treasures of Aht Urhgan, which is off in this world.",
+                                   "モグロッカーは「アトルガンの秘宝」で追加されたもので、このワールドでは無効になっています。"))
         c = self.c
         old = c.vars[R.LOCKER_EXPIRY_VAR]
         if state == "closed":
             if c.bag_sizes.get(4, 0) and any(l == 4 for (l, _s) in c.items):
-                raise EditError("The Mog Locker still holds items: move or remove them first.")
+                raise EditError(i18n.L("The Mog Locker still holds items: move or remove them first.",
+                                       "モグロッカーにまだアイテムがあります。先に移動するか、削除してください。"))
             new = 0
         elif state == "expired":
             new = -1
@@ -1679,13 +1976,16 @@ class Editor:
             else:
                 days = int(days)
                 if not 1 <= days <= 9999:
-                    raise EditError("A lease runs 1 to 9999 days (or as long as the server can count).")
+                    raise EditError(i18n.L("A lease runs 1 to 9999 days (or as long as the server can count).",
+                                           "契約期間は1〜9999日です（またはサーバーが数えられる最長の期間）。"))
                 new = min(R.INT_MAX, vana_now() + days * 86400)
         else:
-            raise EditError("The Mog Locker is closed, expired or leased.")
+            raise EditError(i18n.L("The Mog Locker is closed, expired or leased.",
+                                   "モグロッカーの状態は、未契約・期限切れ・契約中のいずれかです。"))
         if new != old:
             c.vars[R.LOCKER_EXPIRY_VAR] = new
-            self.change(f"Mog Locker {locker_text(old)} -> {locker_text(new)}.")
+            self.change(i18n.L(f"Mog Locker {locker_text(old)} -> {locker_text(new)}.",
+                               f"モグロッカー：{locker_text(old)} → {locker_text(new)}"))
         if new == 0:
             self._set_bag_size(4, 0, auto=True)
             if c.vars[R.LOCKER_ACCESS_VAR]:
@@ -1695,26 +1995,34 @@ class Editor:
         if access is not None and new != 0:
             access = int(access)
             if access not in R.LOCKER_ACCESS:
-                raise EditError("Locker access is Al Zahbi only or all areas.")
+                raise EditError(i18n.L("Locker access is Al Zahbi only or all areas.",
+                                       f"モグロッカーの利用範囲は「{R.locker_access_name(0)}」か「{R.locker_access_name(1)}」です。"))
             if access != c.vars[R.LOCKER_ACCESS_VAR]:
-                self.change(f"Mog Locker access: {R.LOCKER_ACCESS[c.vars[R.LOCKER_ACCESS_VAR]]} -> {R.LOCKER_ACCESS[access]}.")
+                self.change(i18n.L(f"Mog Locker access: {R.LOCKER_ACCESS[c.vars[R.LOCKER_ACCESS_VAR]]} -> {R.LOCKER_ACCESS[access]}.",
+                                   f"モグロッカーの利用範囲：{R.locker_access_name(c.vars[R.LOCKER_ACCESS_VAR])} → "
+                                   f"{R.locker_access_name(access)}"))
                 c.vars[R.LOCKER_ACCESS_VAR] = access
 
     def set_mog_sack(self, size):
         size = int(size)
         if size and (size % 5 or not R.SACK_START_SIZE <= size <= R.BAG_MAX):
-            raise EditError(f"The Mog Sack is not bought (0) or {R.SACK_START_SIZE} to {R.BAG_MAX} slots, in steps of 5.")
+            raise EditError(i18n.L(f"The Mog Sack is not bought (0) or {R.SACK_START_SIZE} to {R.BAG_MAX} slots, in steps of 5.",
+                                   f"モグサックは未購入（0）か、{R.SACK_START_SIZE}〜{R.BAG_MAX}枠（5枠単位）です。"))
         c = self.c
         if size == c.bag_sizes.get(6, 0):
             return
         inv = c.bag_sizes.get(0, 0)
         if size > R.SACK_START_SIZE:
             self._require("sack_size", size <= inv,
-                          f"The Artisan Moogle grows the Mog Sack only up to the inventory's size ({inv}). Grow the "
-                          f"Gobbiebag in this batch, or bypass the requirement.",
-                          f"the Mog Sack grows only up to the inventory's size ({inv}).")
+                          i18n.L(f"The Artisan Moogle grows the Mog Sack only up to the inventory's size ({inv}). Grow the "
+                                 f"Gobbiebag in this batch, or bypass the requirement.",
+                                 f"モーグリがモグサックを広げてくれるのは、かばんのサイズ（{inv}）までです。この変更予定の中で"
+                                 f"ゴブリンのかばんを広げるか、条件を無視してください。"),
+                          i18n.L(f"the Mog Sack grows only up to the inventory's size ({inv}).",
+                                 f"モグサックはかばんのサイズ（{inv}）までしか広げられません。"))
         if not c.bag_sizes.get(6, 0) and size:
-            self.change(f"Mog Sack bought ({size} slots; it costs 9,980 gil in the game, not charged here).")
+            self.change(i18n.L(f"Mog Sack bought ({size} slots; it costs 9,980 gil in the game, not charged here).",
+                               f"モグサックを購入（{size}枠。ゲーム内では9,980ギルかかりますが、ここでは差し引きません）"))
             c.bag_sizes[6] = 0
             self._set_bag_size(6, size, auto=True)
         else:
@@ -1722,7 +2030,8 @@ class Editor:
 
     def _outpost_col(self):
         if not 0 <= self.c.nation < len(R.OUTPOST_COLUMNS):
-            raise EditError(f"{self.c.name} has no nation, so no outpost warps.")
+            raise EditError(i18n.L(f"{self.c.name} has no nation, so no outpost warps.",
+                                   f"{self.c.name}には所属国がないため、アウトポストワープはありません。"))
         return R.OUTPOST_COLUMNS[self.c.nation]
 
     def set_outpost(self, region, on):
@@ -1733,34 +2042,39 @@ class Editor:
             if region == "all" else [int(region)]
         for r in regions:
             if r not in names:
-                raise EditError(f"There is no outpost in region {r}.")
+                raise EditError(i18n.L(f"There is no outpost in region {r}.", f"地方 {r} にはアウトポストがありません。"))
             if not self.rules.eras.get(R.OUTPOST_ERA.get(r, "BASE"), False):
-                raise EditError(f"{names[r]} is not in this world's era.")
+                raise EditError(i18n.L(f"{R.region_name(r)} is not in this world's era.",
+                                       f"{R.region_name(r)}は、このワールドの時代設定にはありません。"))
         c = self.c
         bits = sum(1 << (r + R.OUTPOST_BIT_OFFSET) for r in regions)
         new = (c.unlocks[col] | bits) if on else (c.unlocks[col] & ~bits)
         if new != c.unlocks[col]:
-            changed = [names[r] for r in regions if (new ^ c.unlocks[col]) >> (r + R.OUTPOST_BIT_OFFSET) & 1]
+            changed = [R.region_name(r) for r in regions if (new ^ c.unlocks[col]) >> (r + R.OUTPOST_BIT_OFFSET) & 1]
             c.unlocks[col] = new
-            self.change(f"Outpost warp{'s' if len(changed) > 1 else ''} {'opened' if on else 'closed'}: {', '.join(changed)}.")
+            self.change(i18n.L(f"Outpost warp{'s' if len(changed) > 1 else ''} {'opened' if on else 'closed'}: {', '.join(changed)}.",
+                               f"アウトポストワープを{'開放' if on else '閉鎖'}：{'、'.join(changed)}"))
             if on and self.rules.unlock_outpost_warps:
-                self.warn("This world's UNLOCK_OUTPOST_WARPS setting already opens some outposts for everyone.")
+                self.warn(i18n.L("This world's UNLOCK_OUTPOST_WARPS setting already opens some outposts for everyone.",
+                                 "このワールドの UNLOCK_OUTPOST_WARPS の設定で、いくつかのアウトポストはすでに全員に開放されています。"))
 
     def set_runic_portal(self, portal, on):
         if not self.rules.eras.get("TOAU"):
-            raise EditError("Runic portals came with Treasures of Aht Urhgan, which is off in this world.")
+            raise EditError(i18n.L("Runic portals came with Treasures of Aht Urhgan, which is off in this world.",
+                                   "移送の幻灯は「アトルガンの秘宝」で追加されたもので、このワールドでは無効になっています。"))
         names = dict(R.RUNIC_PORTALS)
         portals = list(names) if portal == "all" else [int(portal)]
         if any(p not in names for p in portals):
-            raise EditError(f"There is no runic portal {portal}.")
+            raise EditError(i18n.L(f"There is no runic portal {portal}.", f"移送の幻灯 {portal} はありません。"))
         c = self.c
         bits = sum(1 << p for p in portals)
         old = c.unlocks["runic_portal"]
         new = (old | bits) if on else (old & ~bits)
         if new != old:
-            changed = [names[p] for p in portals if (new ^ old) >> p & 1]
+            changed = [R.portal_name(p) for p in portals if (new ^ old) >> p & 1]
             c.unlocks["runic_portal"] = new
-            self.change(f"Runic portal{'s' if len(changed) > 1 else ''} {'attuned' if on else 'unattuned'}: {', '.join(changed)}.")
+            self.change(i18n.L(f"Runic portal{'s' if len(changed) > 1 else ''} {'attuned' if on else 'unattuned'}: {', '.join(changed)}.",
+                               f"移送の幻灯を{'登録' if on else '登録解除'}：{'、'.join(changed)}"))
 
     # ------------------------------------------------------------- identity
     def rename(self, name):
@@ -1768,20 +2082,23 @@ class Editor:
         if name == self.c.name:
             return
         if not R.NAME_RE.match(name):
-            raise EditError("A name is 3 to 15 letters, A-Z only, starting with a capital and the rest lower case.")
+            raise EditError(i18n.L("A name is 3 to 15 letters, A-Z only, starting with a capital and the rest lower case.",
+                                   "名前は3〜15文字の英字（A-Z）だけで、1文字目は大文字、残りは小文字です。"))
         cur = self.conn.cursor()
         cur.execute("SELECT charname FROM chars WHERE LOWER(charname) = LOWER(?) AND charid <> ?", (name, self.c.charid))
         if cur.fetchone():
-            raise EditError(f"{name} is taken by another character in this world.")
+            raise EditError(i18n.L(f"{name} is taken by another character in this world.",
+                                   f"{name}は、このワールドのほかのキャラクターが使っています。"))
         try:
             cur.execute("SELECT 1 FROM squad_mate WHERE LOWER(name) = LOWER(?) LIMIT 1", (name,))
             if cur.fetchone():
-                raise EditError(f"{name} is the name of a squad mate in this world.")
+                raise EditError(i18n.L(f"{name} is the name of a squad mate in this world.",
+                                       f"{name}は、このワールドのスクワッドの仲間の名前です。"))
         except EditError:
             raise
         except Exception:
             self.conn.rollback()
-        self.change(f"Name {self.c.name} -> {name}.")
+        self.change(i18n.L(f"Name {self.c.name} -> {name}.", f"名前：{self.c.name} → {name}"))
         self.c.name = name
 
     def set_look(self, race=None, face=None, size=None):
@@ -1789,24 +2106,28 @@ class Editor:
         if race is not None:
             race = int(race)
             if race not in R.RACES:
-                raise EditError("Unknown race.")
+                raise EditError(i18n.L("Unknown race.", "不明な種族です。"))
             if race != c.race:
                 old, new = R.RACES.get(c.race, ("?", "?")), R.RACES[race]
-                self.change(f"Race {old[0]} {old[1]} -> {new[0]} {new[1]}.")
+                self.change(i18n.L(f"Race {old[0]} {old[1]} -> {new[0]} {new[1]}.",
+                                   f"種族：{R.race_label(c.race) if c.race in R.RACES else '?'} → {R.race_label(race)}"))
                 c.race = race
         if face is not None:
             face = int(face)
             if not 0 <= face < R.FACES:
-                raise EditError("Faces go from 1A to 8B.")
+                raise EditError(i18n.L("Faces go from 1A to 8B.", "フェイスは1A〜8Bです。"))
             if face != c.face:
-                self.change(f"Face {face_label(c.face)} -> {face_label(face)}.")
+                self.change(i18n.L(f"Face {face_label(c.face)} -> {face_label(face)}.",
+                                   f"フェイス：{face_label(c.face)} → {face_label(face)}"))
                 c.face = face
         if size is not None:
             size = int(size)
             if not 0 <= size <= 2:
-                raise EditError("Size is Small, Medium or Large.")
+                raise EditError(i18n.L("Size is Small, Medium or Large.",
+                                       f"サイズは{R.size_name(0)}・{R.size_name(1)}・{R.size_name(2)}のいずれかです。"))
             if size != c.size:
-                self.change(f"Size {R.SIZES[c.size]} -> {R.SIZES[size]}.")
+                self.change(i18n.L(f"Size {R.SIZES[c.size]} -> {R.SIZES[size]}.",
+                                   f"サイズ：{R.size_name(c.size)} → {R.size_name(size)}"))
                 c.size = size
 
     # ------------------------------------------------------------- requests
@@ -1861,7 +2182,7 @@ class Editor:
         """Applies one request; on refusal leaves nothing half-done and returns the error."""
         op = self.OPS.get(str(req.get("op")))
         if op is None:
-            return {"index": i, "text": f"Unknown edit {req.get('op')}."}
+            return {"index": i, "text": i18n.L(f"Unknown edit {req.get('op')}.", f"不明な変更です：{req.get('op')}")}
         mark = len(self.log)
         saved = self.c.copy()
         self.index = i
@@ -1873,7 +2194,7 @@ class Editor:
             if isinstance(e, RequirementError):
                 err.update(req=e.req, label=e.label)
         except (KeyError, ValueError, TypeError) as e:
-            err = {"index": i, "text": f"Bad request ({e})."}
+            err = {"index": i, "text": i18n.L(f"Bad request ({e}).", f"不正なリクエストです（{e}）。")}
         finally:
             self.index = None
         self.c = saved
@@ -1891,7 +2212,8 @@ class Editor:
         last = [i for i, r in enumerate(requests) if isinstance(r, dict) and r.get("op") == "skills_to_cap"]
         waiting = [i for i in range(len(requests)) if i not in last] + last
         self.order, self.moved, errors = [], {}, {}
-        first_refusal = {i: "Skills go to the caps of the levels this batch sets." for i in last}
+        first_refusal = {i: i18n.L("Skills go to the caps of the levels this batch sets.",
+                                   "スキルは、この変更予定で設定するレベルの上限に合わせます。") for i in last}
         while waiting:
             still, progress = [], False
             for i in waiting:
@@ -1916,7 +2238,8 @@ class Editor:
             self.order.insert(at, i)
         self.check_gear()
         if self.c.hardcore and self.log:
-            self.warn("This is a hardcore character: editing it bends that mode's rules.")
+            self.warn(i18n.L("This is a hardcore character: editing it bends that mode's rules.",
+                             "ハードコアのキャラクターです。編集するとハードコアのルールを曲げることになります。"))
         return [errors[i] for i in sorted(errors)]
 
 
@@ -1943,15 +2266,16 @@ def vana_now():
 
 
 def locker_text(expiry):
+    """The Mog Locker lease, in the editor's language."""
     if expiry == 0:
-        return "never opened"
+        return i18n.L("never opened", "未契約")
     if expiry == -1 or expiry < vana_now():
-        return "opened, lease run out"
+        return i18n.L("opened, lease run out", "契約期限切れ")
     if expiry >= R.INT_MAX:
-        return "leased for good (until 2070)"
+        return i18n.L("leased for good (until 2070)", "無期限で契約中（2070年まで）")
     days = (expiry - vana_now()) // 86400
     when = time.strftime("%Y-%m-%d", time.localtime(expiry + R.VANADIEL_EPOCH))
-    return f"leased until {when} ({days} days)"
+    return i18n.L(f"leased until {when} ({days} days)", f"{when}まで契約中（残り{days}日）")
 
 
 # ----------------------------------------------------------------- writing

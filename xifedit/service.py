@@ -1,20 +1,43 @@
 """What the web page asks for: lists, a character's state, previews and writes."""
+import ctypes
 import threading
 
-from . import ingame
+from . import appsettings, clientnames, i18n, ingame
 from . import rules as R
 from .character import Catalog, Character, Editor, EditError, face_label, locker_text, mission_steps, vana_now, write
 from .db import BOT_ACCOUNT_BASE, Database, EditorError, map_server_running, write_blockers
 
 
+def system_lang():
+    """'ja' on a Windows set to Japanese (the first run's language), else 'en'."""
+    try:
+        return "ja" if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x11 else "en"
+    except (AttributeError, OSError):
+        return "en"
+
+
 class Service:
-    def __init__(self, kit, port=None, backup_dir=None):
+    def __init__(self, kit, port=None, backup_dir=None, lang=None):
         self.db = Database(kit, port=port, backup_dir=backup_dir)
         self.rules = R.Rules(self.db.cfg.get("server_dir") or kit + r"\server")
         self._catalog = None
         cfg = self.db.cfg                     # the launcher's config.json: where it keeps the server and Ashita
         self.addon = ingame.Install(kit, cfg.get("server_dir"), cfg.get("ashita_dir"), cfg.get("ashita_boot"))
         self.lock = threading.Lock()          # one write at a time
+        # Japanese game names come from the player's own FFXI client (read on first use)
+        i18n.use_client(clientnames.ClientNames(cfg.get("ffxi_client_dir") or ""))
+        i18n.set_lang(lang or appsettings.get("lang") or system_lang())
+
+    # -- the editor's language --
+    def set_lang(self, code):
+        if code not in i18n.LANGS:
+            raise EditorError(i18n.L(f"Unknown language: {code}", f"不明な言語です：{code}"))
+        i18n.set_lang(code)
+        try:
+            appsettings.put("lang", code)
+        except OSError:
+            pass                              # still switched for this run
+        return self.status()
 
     # -- plumbing --
     def _conn(self):
@@ -31,7 +54,8 @@ class Service:
         return {"db_up": up, "db_port": self.db.port, "map_running": map_server_running(), "kit": self.db.kit,
                 "started_db": self.db.started_db, "backup_dir": self.db.backup_dir,
                 "era": [e for e, on in self.rules.eras.items() if on and e != "BASE"],
-                "max_level": self.rules.max_level}
+                "max_level": self.rules.max_level, "lang": i18n.lang(),
+                "names_ja": i18n.lang() == "ja" and i18n.has_names()}
 
     def start_db(self):
         self.db.start()
@@ -53,7 +77,7 @@ class Service:
         elif action == "autoload":
             self.addon.set_autoload(bool(autoload))
         else:
-            raise EditorError(f"Unknown action: {action}")
+            raise EditorError(i18n.L(f"Unknown action: {action}", f"不明な操作です：{action}"))
         return self.ingame()
 
     # -- lists --
@@ -67,9 +91,9 @@ class Service:
                         "WHERE c.accid > 0 AND c.accid < ? ORDER BY c.charname", (BOT_ACCOUNT_BASE,))
             out = []
             for cid, name, mjob, mlvl, sjob, slvl, race, hc in cur.fetchall():
-                job = f"{R.JOBS[mjob - 1]}{mlvl}" if mjob else "?"
+                job = f"{R.job_short(mjob)}{mlvl}" if mjob else "?"
                 if sjob:
-                    job += f"/{R.JOBS[sjob - 1]}{slvl}"
+                    job += f"/{R.job_short(sjob)}{slvl}"
                 out.append({"charid": int(cid), "name": str(name), "job": job, "race": R.RACES.get(int(race), ("?", "?")),
                             "hardcore": bool(hc and int(hc) > 0)})
             return out
@@ -84,73 +108,89 @@ class Service:
             quests = {}
             for log in range(R.QUEST_LOGS):
                 if rules.quest_log_in_era(log):
-                    quests[log] = [{"id": i, "name": R.pretty(n), "implemented": impl} for i, n, impl in rules.quests.get(log, [])]
+                    quests[log] = [{"id": i, "name": rules.quest_name(log, i), "implemented": impl,
+                                    "info": i18n.info("quests", i, sub=log)} for i, _n, impl in rules.quests.get(log, [])]
+            ki_cat = {v: rules.ki_categories.get(v, ("Other", None)) for v in rules.key_items.values()}
             return {
-                "jobs": [{"id": j, "abbr": R.JOBS[j - 1], "name": R.JOB_NAMES[j - 1], "base": j in R.BASE_JOBS}
-                         for j in rules.era_jobs()],
+                "lang": i18n.lang(),
+                "jobs": [{"id": j, "abbr": R.JOBS[j - 1], "short": R.job_short(j), "name": R.job_name(j),
+                          "base": j in R.BASE_JOBS} for j in rules.era_jobs()],
                 "max_level": rules.max_level, "genkai_steps": rules.genkai_steps(),
                 "advanced_job_level": rules.advanced_job_level, "subjob_quest_level": rules.subjob_quest_level,
-                "quest_logs": [{"id": log, "name": R.QUEST_LOG_NAMES[log]} for log in quests], "quests": quests,
-                "key_items": sorted(({"id": v, "name": R.pretty(k), "cat": rules.ki_categories.get(v, ("Other", None))[0],
-                                      "era": rules.eras.get(rules.ki_categories.get(v, ("Other", "BASE"))[1] or "BASE", False)}
-                                     for k, v in rules.key_items.items()), key=lambda x: x["id"]),
-                "titles": sorted(({"id": v, "name": R.pretty(k)} for k, v in rules.titles.items() if v), key=lambda x: x["id"]),
-                "spells": [{"id": s["id"], "name": R.pretty(s["name"]),
+                "quest_logs": [{"id": log, "name": R.quest_log_name(log)} for log in quests], "quests": quests,
+                "key_items": sorted(({"id": v, "name": rules.key_item_name(v), "cat": rules.ki_category_name(ki_cat[v][0]),
+                                      "era": rules.eras.get(ki_cat[v][1] or "BASE", False), "info": i18n.info("key_items", v)}
+                                     for v in rules.key_items.values()), key=lambda x: x["id"]),
+                "titles": sorted(({"id": v, "name": rules.title_name(v)} for v in rules.titles.values() if v),
+                                 key=lambda x: x["id"]),
+                "spells": [{"id": s["id"], "name": R.spell_name(s["id"], R.pretty(s["name"])),
                             "levels": {R.JOBS[j - 1]: lvl for j, lvl in sorted(s["levels"].items())},
                             "quest": s["name"] in R.QUEST_SPELLS} for s in sorted(cat.spells.values(), key=lambda s: s["id"])],
-                "races": [{"id": k, "race": v[0], "gender": v[1], "face_prefix": R.FACE_FILES[k]} for k, v in R.RACES.items()],
+                "races": [{"id": k, "race": v[0], "gender": v[1], "label": R.race_label(k), "face_prefix": R.FACE_FILES[k]}
+                          for k, v in R.RACES.items()],
                 "faces": [{"id": f, "label": face_label(f)} for f in range(R.FACES)],
-                "sizes": list(R.SIZES),
-                "containers": [{"id": k, "name": v[0]} for k, v in R.CONTAINERS.items()],
-                "fame_areas": [{"key": k, "name": n} for k, n, _c in R.FAME_AREAS],
+                "sizes": [R.size_name(i) for i in range(len(R.SIZES))],
+                "containers": [{"id": k, "name": R.container_name(k)} for k in R.CONTAINERS],
+                "fame_areas": [{"key": k, "name": R.fame_area_name(k)} for k, _n, _c in R.FAME_AREAS],
                 "fame_points": list(rules.fame_points),
                 "features": {
-                    "limit_breaks": [{"cap": s, "quest": R.pretty(R.LIMIT_BREAK[s][1]),
+                    "limit_breaks": [{"cap": s, "quest": self._quest_label(*R.LIMIT_BREAK[s]),
                                       "needs": max([p for p in rules.genkai_steps() if p < s] + [rules.initial_cap])}
                                      for s in rules.genkai_steps() if s in R.LIMIT_BREAK],
                     "initial_cap": rules.initial_cap,
-                    "gobbiebag": [{"part": i + 1, "name": R.pretty(n), "fame": f, "size": max(rules.start_inventory, s + 5)}
+                    "gobbiebag": [{"part": i + 1, "name": self._quest_label("jeuno", n), "fame": f,
+                                   "size": max(rules.start_inventory, s + 5)}
                                   for i, (s, n, f) in enumerate(R.GOBBIEBAG)],
                     "start_inventory": rules.start_inventory,
                     "toau": bool(rules.eras.get("TOAU")),
-                    "locker_access": [{"id": k, "name": v} for k, v in R.LOCKER_ACCESS.items()],
-                    "outposts": [{"id": r, "name": n} for r, n in R.OUTPOST_REGIONS
+                    "locker_access": [{"id": k, "name": R.locker_access_name(k)} for k in R.LOCKER_ACCESS],
+                    "outposts": [{"id": r, "name": R.region_name(r)} for r, _n in R.OUTPOST_REGIONS
                                  if rules.eras.get(R.OUTPOST_ERA.get(r, "BASE"), False)],
                     "unlock_outpost_warps": rules.unlock_outpost_warps,
-                    "runic_portals": [{"id": p, "name": n} for p, n in R.RUNIC_PORTALS],
+                    "runic_portals": [{"id": p, "name": R.portal_name(p)} for p, _n in R.RUNIC_PORTALS],
                 },
-                "skills": [{"id": sid, "key": key, "name": name,
+                "skills": [{"id": sid, "key": key, "name": R.skill_name(key),
                             "jobs": {R.JOBS[j - 1]: rank.replace("_plus", "+").replace("_minus", "-").upper()
                                      for j, rank in sorted(rules.skill_ranks.get(key, {}).items()) if rules.job_in_era(j)}}
-                           for sid, key, name in rules.era_skills()],
-                "crafts": [{"id": sid, "name": n} for sid, n in R.CRAFTS],
-                "craft_ranks": list(R.CRAFT_RANKS[:R.CRAFT_MAX // 10]),
+                           for sid, key, _name in rules.era_skills()],
+                "crafts": [{"id": sid, "name": R.craft_name(sid)} for sid, _n in R.CRAFTS],
+                "craft_ranks": [R.craft_rank_label(i) for i in range(R.CRAFT_MAX // 10)],
                 "craft_max": R.CRAFT_MAX,
                 "craft_common_cap": rules.craft_common_cap // 10,
                 "craft_specialization": rules.craft_specialization_points // 10,
-                "weaponskills": [{"id": ws, "name": R.pretty(n), "quest": {"log": log, "id": qid,
-                                  "name": Editor._quest_name_static(rules, log, qid), "log_name": R.QUEST_LOG_NAMES[log]}}
+                "weaponskills": [{"id": ws, "name": rules.ws_name(n), "quest": {"log": log, "id": qid,
+                                  "name": rules.quest_name(log, qid), "log_name": R.quest_log_name(log)}}
                                  for ws, n, (log, qid) in rules.ws_quests],
-                "home_points": [{"id": i, "name": n} for i, n in rules.home_points],
-                "survival_guides": [{"id": f"{s_}:{b}", "name": n} for s_, b, n in rules.survival_guides],
-                "attachments": sorted(({"id": i, "name": R.pretty(n)} for i, n in rules.attachments.items()), key=lambda a: a["id"]),
-                "points": [{"column": col, "name": label, "group": group} for col, label, era, group in R.POINTS
-                           if rules.eras.get(era, False)],
+                "home_points": [{"id": i, "name": rules.home_point_name(i)} for i, _n in rules.home_points],
+                "survival_guides": [{"id": f"{s_}:{b}", "name": rules.survival_guide_name(s_, b)}
+                                    for s_, b, _n in rules.survival_guides],
+                "attachments": sorted(({"id": i, "name": rules.attachment_name(i)} for i in rules.attachments),
+                                      key=lambda a: a["id"]),
+                "points": [{"column": col, "name": R.point_name(col), "group": R.point_group(group)}
+                           for col, _label, era, group in R.POINTS if rules.eras.get(era, False)],
                 "points_max": R.POINTS_MAX,
-                "nations": list(R.NATIONS),
-                "mission_logs": [{"id": log, "name": name, "nation": log <= 2,
-                                  "missions": [{"id": m["id"], "number": m["number"], "name": m["name"], "rank": m["rank"],
-                                                "title": R.pretty(m["title"]) if m["title"] else None}
+                "nations": [R.nation_name(i) for i in range(len(R.NATIONS))],
+                "mission_logs": [{"id": log, "name": rules.mission_log_name(log), "nation": log <= 2,
+                                  "missions": [{"id": m["id"], "number": m["number"], "name": rules.mission_name(log, m),
+                                                "rank": m["rank"],
+                                                "title": rules.title_name(rules.titles[m["title"]])
+                                                if m["title"] in rules.titles else (R.pretty(m["title"]) if m["title"] else None)}
                                                for m in mission_steps(rules, log)]}
-                                 for log, name in rules.mission_logs.items()],
-                "merit_categories": [{"key": c["key"], "name": R.merit_category_name(c), "max": c["max"], "job": c["job"],
-                                      "merits": [{"id": m["id"], "name": R.merit_name(m["key"]), "max": m["max"]} for m in c["merits"]]}
+                                 for log in rules.mission_logs],
+                "merit_categories": [{"key": c["key"], "name": rules.merit_category_label(c), "max": c["max"], "job": c["job"],
+                                      "merits": [{"id": m["id"], "name": rules.merit_label(m), "max": m["max"]}
+                                                 for m in c["merits"]]}
                                      for c in rules.merit_categories],
                 "max_merit_points": rules.max_merit_points,
-                "ki_categories": sorted({cat for cat, _e in rules.ki_categories.values()}),
+                "ki_categories": sorted({rules.ki_category_name(cat) for cat, _e in rules.ki_categories.values()}),
             }
         finally:
             conn.close()
+
+    def _quest_label(self, logkey, name):
+        """A quest by its log key and enum name, in the editor's language."""
+        where = self.rules.quest(logkey, name)
+        return self.rules.quest_name(*where) if where else R.pretty(name)
 
     def search_items(self, text):
         if len(str(text).strip()) < 2:
@@ -158,6 +198,21 @@ class Service:
         conn = self._conn()
         try:
             return self.catalog_data(conn).search_items(conn, text)
+        finally:
+            conn.close()
+
+    def item_names(self, ids):
+        """{item id: name in the editor's language} for the page's queued items (after a language switch)."""
+        ids = sorted({int(i) for i in str(ids or "").split(",") if i.strip().isdigit()})[:500]
+        if not ids:
+            return {}
+        conn = self._conn()
+        try:
+            cur = conn.cursor()
+            cur.execute(f"SELECT itemid, name FROM item_basic WHERE itemid IN ({','.join('?' * len(ids))})", ids)
+            out = {str(int(i)): R.item_name(i, R.pretty(n)) for i, n in cur.fetchall()}
+            conn.rollback()
+            return out
         finally:
             conn.close()
 
@@ -179,7 +234,7 @@ class Service:
             if ids:
                 cur = conn.cursor()
                 cur.execute(f"SELECT itemid, name FROM item_basic WHERE itemid IN ({','.join('?' * len(ids))})", ids)
-                names = {int(i): R.pretty(n) for i, n in cur.fetchall()}
+                names = {int(i): R.item_name(i, R.pretty(n)) for i, n in cur.fetchall()}
                 conn.rollback()
             equipped = {where for where in c.equip.values()}
             incoming = sorted(d["slot"] for d in c.delivery if d["box"] == R.DELIVERY_IN)   # the box shows the first 8
@@ -196,18 +251,19 @@ class Service:
                 "levels": {R.JOBS[j - 1]: lvl for j, lvl in c.levels.items()},
                 "mjob": c.mjob, "sjob": c.sjob, "mlvl": c.mlvl, "slvl": c.slvl, "title": c.title,
                 "fame": {k: {"points": c.fame[col], "level": self.rules.fame_level(c.fame[col])} for k, _n, col in R.FAME_AREAS},
-                "fame_derived": {"Jeuno": self.rules.jeuno_fame_level(c.fame),
-                                 "Selbina/Rabao": self.rules.fame_level((c.fame["fame_sandoria"] + c.fame["fame_bastok"]) * 2 // 3)},
+                "fame_derived": {i18n.L("Jeuno", i18n.FAME_AREAS_JA["Jeuno"]): self.rules.jeuno_fame_level(c.fame),
+                                 i18n.L("Selbina/Rabao", i18n.FAME_AREAS_JA["Selbina/Rabao"]):
+                                     self.rules.fame_level((c.fame["fame_sandoria"] + c.fame["fame_bastok"]) * 2 // 3)},
                 "spells": sorted(s for s in c.spells if s in cat.spells),
                 "gil": c.gil,
-                "bags": [{"id": loc, "name": R.CONTAINERS[loc][0], "size": c.bag_sizes.get(loc, 0),
+                "bags": [{"id": loc, "name": R.container_name(loc), "size": c.bag_sizes.get(loc, 0),
                           "used": sum(1 for (l, s) in c.items if l == loc) + (1 if loc == 0 else 0),
                           "items": [{"slot": s, "item": r["item"], "name": names.get(r["item"], str(r["item"])), "qty": r["qty"],
                                      "equipped": (l, s) in equipped}
                                     for (l, s), r in sorted(c.items.items()) if l == loc]}
                          for loc in R.CONTAINERS if c.bag_sizes.get(loc, 0) > 0],
                 "delivery": [{"box": d["box"], "slot": d["slot"], "item": d["item"], "qty": d["qty"], "sender": d["sender"],
-                              "name": "Gil" if d["item"] == R.GIL_ITEM else names.get(d["item"], str(d["item"])),
+                              "name": i18n.L("Gil", "ギル") if d["item"] == R.GIL_ITEM else names.get(d["item"], str(d["item"])),
                               "waiting": d["box"] == R.DELIVERY_IN and incoming.index(d["slot"]) >= R.DELIVERY_SHOWN,
                               "player": bool(d["senderid"]), "sent": bool(d["sent"]), "received": bool(d["received"])}
                              for d in c.delivery],
@@ -227,7 +283,7 @@ class Service:
                 "missions": {log: self._mission_state(c, log) for log in self.rules.missions},
                 "merits": {str(k): v for k, v in c.merits.items()}, "merit_points": c.merit_points,
                 "crafts": [{"id": sid, "level": c.skill(sid), "rank": c.skills.get(sid, (0, 0))[1],
-                            "rank_name": R.craft_rank_name(c.skills.get(sid, (0, 0))[1])} for sid, _n in R.CRAFTS],
+                            "rank_name": R.craft_rank_label(c.skills.get(sid, (0, 0))[1])} for sid, _n in R.CRAFTS],
                 "key_items": [k for k in self.rules.key_item_names if c.has_key_item(k)],
                 "titles": [t for t in self.rules.title_names if t and c.has_title(t)],
                 "backups": self.db.backups(c.name),
@@ -247,7 +303,7 @@ class Service:
         exits = []
         for log, qid, _bit in R.MOG_EXIT_QUESTS:
             if rules.quest_log_in_era(log):
-                exits.append({"log": log, "quest": qid, "log_name": R.QUEST_LOG_NAMES[log],
+                exits.append({"log": log, "quest": qid, "log_name": R.quest_log_name(log),
                               "name": editor._quest_name(log, qid), "status": c.quest_status(log, qid)})
         return {
             "gobbiebag": {"parts": editor.gobbiebag_parts(), "inventory": c.bag_sizes.get(0, 0),
@@ -263,17 +319,18 @@ class Service:
         steps = mission_steps(self.rules, log)
         done = next((i for i, m in enumerate(steps) if not c.mission_done(log, m["id"])), len(steps))
         cur = c.mission_current(log)
-        current = next((f"{m['number']} {m['name']}" for m in self.rules.missions[log] if m["id"] == cur), None)
+        current = next((f"{m['number']} {self.rules.mission_name(log, m)}" for m in self.rules.missions[log]
+                        if m["id"] == cur), None)
         return {"done": done, "current": current, "status": c.mission_status(log)}
 
     def _skills(self, c, editor):
         """The Skills tab: each era skill's level and the most the character's jobs allow."""
         out = []
-        for sid, key, name in self.rules.era_skills():
+        for sid, key, _name in self.rules.era_skills():
             cap, job = editor.skill_cap(key)
             main_cap = self.rules.skill_cap(key, c.mjob, c.levels.get(c.mjob, 0))
-            out.append({"id": sid, "key": key, "name": name, "level": c.skill(sid), "cap": cap,
-                        "cap_job": f"{R.JOBS[job - 1]} {c.levels[job]}" if job else None, "main_cap": main_cap})
+            out.append({"id": sid, "key": key, "name": R.skill_name(key), "level": c.skill(sid), "cap": cap,
+                        "cap_job": f"{R.job_short(job)} {c.levels[job]}" if job else None, "main_cap": main_cap})
         return out
 
     def _edit(self, conn, charid, requests, options=None):
@@ -281,7 +338,8 @@ class Service:
         options = options or {}
         bypass = options.get("bypass") or []
         if not isinstance(bypass, list):
-            raise EditorError("options.bypass must be a list of requirement ids.")
+            raise EditorError(i18n.L("options.bypass must be a list of requirement ids.",
+                                     "options.bypass は条件IDのリストにしてください。"))
         editor = Editor(conn, self.rules, self.catalog_data(conn), char, bypass=[str(b) for b in bypass])
         errors = editor.run(list(requests or []))
         conn.rollback()
@@ -307,7 +365,8 @@ class Service:
                     raise EditorError(" ".join(blockers))
                 editor, errors = self._edit(conn, charid, requests, options)
                 if errors:
-                    raise EditorError("Nothing was written: " + " ".join(e["text"] for e in errors))
+                    raise EditorError(i18n.L("Nothing was written: ", "何も書き込んでいません：")
+                                      + " ".join(e["text"] for e in errors))
                 if not [line for line in editor.log if line["kind"] != "warn"]:
                     return {"log": [], "backup": None, "written": False}
                 backup = self.db.backup(conn, editor.before.charid, editor.before.name)

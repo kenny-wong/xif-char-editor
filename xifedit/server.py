@@ -84,6 +84,7 @@ def make_handler(service, token, port, updater=None):
                 "/api/state": lambda: service.state(int(q["charid"])),
                 "/api/items": lambda: service.search_items(q.get("q", "")),
                 "/api/items/browse": lambda: service.browse_items(q),
+                "/api/items/names": lambda: service.item_names(q.get("ids", "")),
                 "/api/update": lambda: updater.check(force=q.get("force") == "1"),
                 "/api/ingame": lambda: service.ingame(),
             }
@@ -104,6 +105,7 @@ def make_handler(service, token, port, updater=None):
                 "/api/restore": lambda: service.restore(int(body["charid"]), str(body["file"])),
                 "/api/start-db": lambda: service.start_db(),
                 "/api/stop-db": lambda: service.stop_db(),
+                "/api/lang": lambda: service.set_lang(str(body.get("lang"))),
                 "/api/ingame": lambda: service.ingame_action(str(body.get("action")), body.get("autoload", True) is not False),
                 "/api/update": lambda: (updater.install() if body.get("action") == "install"
                                         else updater.set_enabled(bool(body.get("on")))),

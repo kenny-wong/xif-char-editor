@@ -18,7 +18,7 @@ import threading
 import urllib.request
 import zipfile
 
-from . import __version__
+from . import __version__, i18n
 
 REPO = "NaturalGhast/xif-char-editor"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -133,7 +133,7 @@ class Updater:
         try:
             rel = self._latest(force)
         except Exception as e:                         # offline, rate-limited...: just no update bar
-            out["error"] = f"Couldn't reach GitHub ({type(e).__name__})."
+            out["error"] = i18n.L(f"Couldn't reach GitHub ({type(e).__name__}).", f"GitHub に接続できませんでした（{type(e).__name__}）。")
             return out
         latest = ".".join(map(str, version_tuple(rel["tag"])))
         out.update({"latest": latest, "notes_url": rel["url"],
@@ -142,9 +142,11 @@ class Updater:
             out["size"] = int(rel["asset"].get("size") or 0)
             why = None
             if not packaged():
-                why = "This copy runs from the source: update it with git pull, or download the release."
+                why = i18n.L("This copy runs from the source: update it with git pull, or download the release.",
+                             "ソースから動かしているため自動では更新しません。git pull で更新するか、リリースをダウンロードしてください。")
             elif not _writable(app_dir()):
-                why = f"The editor's folder ({app_dir()}) can't be written to: download the release and unzip it yourself."
+                why = i18n.L(f"The editor's folder ({app_dir()}) can't be written to: download the release and unzip it yourself.",
+                             f"エディターのフォルダー（{app_dir()}）に書き込めません。リリースをダウンロードして、ご自分で展開してください。")
             out["can_install"], out["why_not"] = why is None, why
         return out
 
@@ -152,17 +154,18 @@ class Updater:
     def install(self):
         info = self.check(force=True)
         if not info.get("newer"):
-            raise UpdateError("There is no newer version to install.")
+            raise UpdateError(i18n.L("There is no newer version to install.", "新しいバージョンはありません。"))
         if not info.get("can_install"):
-            raise UpdateError(info.get("why_not") or "This copy can't update itself.")
+            raise UpdateError(info.get("why_not") or i18n.L("This copy can't update itself.", "このコピーは自動更新できません。"))
         if self.installing:
-            raise UpdateError("The update is already being installed.")
+            raise UpdateError(i18n.L("The update is already being installed.", "更新はすでにインストール中です。"))
         self.installing = True
         try:
             asset = self._release["asset"]
             url = asset.get("browser_download_url", "")
             if self.source == LATEST and not url.startswith(DOWNLOADS):
-                raise UpdateError("The release's download isn't on the editor's GitHub page: not installing it.")
+                raise UpdateError(i18n.L("The release's download isn't on the editor's GitHub page: not installing it.",
+                                         "ダウンロード先がエディターの GitHub ページではないため、インストールしません。"))
             work = tempfile.mkdtemp(prefix="xifedit-update-")
             try:
                 staged = self._download_and_unpack(url, asset, work)
@@ -189,29 +192,35 @@ class Updater:
                     break
                 got += len(chunk)
                 if size and got > size:
-                    raise UpdateError("The download is bigger than GitHub says it is: not installing it.")
+                    raise UpdateError(i18n.L("The download is bigger than GitHub says it is: not installing it.",
+                                                 "ダウンロードが GitHub の示すサイズより大きいため、インストールしません。"))
                 sha.update(chunk)
                 out.write(chunk)
         if size and got != size:
-            raise UpdateError("The download is incomplete: try again later.")
+            raise UpdateError(i18n.L("The download is incomplete: try again later.",
+                                     "ダウンロードが途中で切れました。しばらくしてからもう一度お試しください。"))
         if digest.startswith("sha256:"):
             if sha.hexdigest() != digest.split(":", 1)[1].lower():
-                raise UpdateError("The download doesn't match GitHub's checksum: not installing it.")
+                raise UpdateError(i18n.L("The download doesn't match GitHub's checksum: not installing it.",
+                                         "ダウンロードが GitHub のチェックサムと一致しないため、インストールしません。"))
         elif self.source == LATEST:
-            raise UpdateError("GitHub lists no checksum for the download: not installing it.")
+            raise UpdateError(i18n.L("GitHub lists no checksum for the download: not installing it.",
+                                     "GitHub にチェックサムが載っていないため、インストールしません。"))
         unpacked = os.path.join(work, "new")
         root = os.path.realpath(unpacked)
         with zipfile.ZipFile(path) as z:
             for name in z.namelist():
                 target = os.path.realpath(os.path.join(unpacked, name))
                 if not (target == root or target.startswith(root + os.sep)):
-                    raise UpdateError("The download holds a file outside its folder: not installing it.")
+                    raise UpdateError(i18n.L("The download holds a file outside its folder: not installing it.",
+                                                 "ダウンロードにフォルダー外のファイルが含まれているため、インストールしません。"))
             z.extractall(unpacked)
         os.remove(path)
         for dirpath, _, files in os.walk(unpacked):
             if EXE in files and os.path.isdir(os.path.join(dirpath, "_internal")):
                 return dirpath
-        raise UpdateError("The download doesn't hold the editor: not installing it.")
+        raise UpdateError(i18n.L("The download doesn't hold the editor: not installing it.",
+                                 "ダウンロードにエディターが入っていないため、インストールしません。"))
 
     def _start_helper(self, staged, work):
         script = os.path.join(work, "update.ps1")

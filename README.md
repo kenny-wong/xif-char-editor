@@ -12,6 +12,9 @@ It also comes as a window **inside the game**: an Ashita add-on that edits your 
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
 
+**New in 2.1.0**
+- **Japanese (日本語).** Switch the whole editor to Japanese with the buttons at the top. Game names (jobs, items, spells, key items, titles, quests, missions, merits, places) are the Japanese game's own, read from your FFXI client; quests and key items also show the client's Japanese summary when you point at them. Item search finds Japanese names in hiragana or katakana. See [日本語版](README.ja.md).
+
 **New in 2.0.0**
 - **The in-game editor, 2.0.0:** the editor's tabs in an Ashita window, for your own world on this PC. The app's new **In-game add-on** tab installs it, updates it and takes it out again.
 - **An item browser** on the Items & Points tab: the auction house's categories, filters for job, level, Rare, Ex and what can be given, and sorting by name or level.
@@ -40,6 +43,14 @@ From 1.4.0 on, the editor updates itself. When it opens, it asks GitHub for its 
 5. Press **Apply**. The editor first saves a backup of the character, then writes everything in one go.
 
 To undo, restore a backup from the **Backups** tab, or from the launcher's Co-op page › Restore. Backups go to the `backups` folder of your XI: Forever Offline folder, in the launcher's own format. The launcher's backups leave out the delivery box, so when a change touches it, the editor also saves the box in a `.delivery.json` file beside the backup. Restoring from the editor's Backups tab puts the box back too; the launcher's Restore doesn't.
+
+## Language
+
+The **English / 日本語** buttons at the top switch the editor's language; it remembers the choice. The first time, it follows Windows' display language.
+
+The Japanese version is written for Japanese players, in the Japanese game's own words (サポートジョブ, 限界突破, だいじなもの, かばん…), not translated word for word. Game names come from the FFXI client in your XI: Forever Offline folder (the launcher's `ffxi_client_dir`): the client carries every name in both languages, so nothing from the game is copied into the editor. A name the client doesn't have stays in English. Without the client, game names stay in English.
+
+The in-game add-on is in English for now.
 
 ## What you can change
 
@@ -196,6 +207,8 @@ powershell -File tests\start_test_db.ps1          # -Fresh re-copies the databas
 .venv\Scripts\python.exe -m unittest tests.test_editor -v
 ```
 
+`tests.test_i18n` and `tests.test_app_parts` need no database (`test_i18n` also checks names in the real client when the kit's `config.json` points at one).
+
 Before each test, they restore the copy's first character to `_testdb\baseline-<Name>.zip` (when there is one).
 
 The in-game editor's tests need no database: they run its Lua files in LuaJIT through the `lupa` package. Nor do the tests of the item browser's filing and of the installer, which installs into a made-up folder in a temp directory.
@@ -210,6 +223,7 @@ The in-game editor's tests need no database: they run its Lua files in LuaJIT th
 - `xifedit\character.py`: loads a character, applies changes with their prerequisites, writes only what changed.
 - `xifedit\db.py`: the database login (from the launcher's `config.json`), safety checks, starting and stopping the database, backups (with the launcher's own code).
 - `xifedit\service.py`, `xifedit\server.py`, `xifedit\static\`: the page and its JSON API. Requests that change things need the page's own token.
+- `xifedit\i18n.py`: the two languages. Every text is written in both, `L(en, ja)`, where it is used. The Japanese game names come from `xifedit\clientnames.py`, which reads the client's string tables (`d_msg`) and item files.
 - `xifedit\ingame.py`: the In-game add-on tab's installer (copies the two files, adds or takes out the startup line).
 - `ingame\`: the in-game editor itself, its server module and Ashita add-on (the build bundles both).
 - `xifedit\desktop.py`, `run_app.py`: the desktop window, on a free port whose token only that window knows.
