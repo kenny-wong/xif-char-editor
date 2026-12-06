@@ -268,6 +268,55 @@ class LiveTests(unittest.TestCase):
                          "ポーション×2をかばんから削除しました。map")
 
 
+class RestartTests(unittest.TestCase):
+    """restarts.py: the launcher's word that it takes requests, one request and its answer, the version on disk."""
+
+    def setUp(self):
+        from xifedit import restarts
+        self.r = restarts
+        self.kit = tempfile.mkdtemp(prefix="xifedit-kit-")
+        os.makedirs(os.path.join(self.kit, "logs"))
+
+    def write(self, name, data):
+        with open(os.path.join(self.kit, "logs", name), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+
+    def test_launcher_alive(self):
+        self.assertIsNone(self.r.launcher_alive(self.kit, now=100), "no file: no launcher")
+        self.write("launcher-alive.json", {"at": 95, "requests": 1, "state": "kept"})
+        self.assertEqual(self.r.launcher_alive(self.kit, now=100), "kept")
+        self.assertIsNone(self.r.launcher_alive(self.kit, now=200), "an old file: the launcher has gone")
+        self.write("launcher-alive.json", {"at": 95, "state": "kept"})
+        self.assertIsNone(self.r.launcher_alive(self.kit, now=100), "a launcher that takes no requests")
+
+    def test_ask_launcher(self):
+        now = [1000.0]
+
+        def launcher(seconds):                  # time passes; the fake launcher answers the request it finds
+            now[0] += seconds
+            req = os.path.join(self.kit, "logs", "launcher-request.json")
+            if os.path.exists(req):
+                with open(req, encoding="utf-8") as f:
+                    asked = json.load(f)
+                os.remove(req)
+                self.write("launcher-response.json", {"id": asked["id"], "ok": asked["action"] == "restart",
+                                                      "message": "restarting"})
+        self.assertEqual(self.r.ask_launcher(self.kit, "restart", clock=lambda: now[0], sleep=launcher), (True, "restarting"))
+        self.write("launcher-response.json", {"id": "someone-else", "ok": True})
+        self.assertEqual(self.r.ask_launcher(self.kit, "restart", wait=3, clock=lambda: now[0],
+                                             sleep=lambda s: now.__setitem__(0, now[0] + s)), (None, ""),
+                         "only its own answer counts; none in time")
+
+    def test_version_on_disk(self):
+        pkg = tempfile.mkdtemp(prefix="xifedit-pkg-")
+        with open(os.path.join(pkg, "__init__.py"), "w", encoding="utf-8") as f:
+            f.write('"""x"""\n__version__ = "9.8.7"\n')
+        self.assertEqual(self.r.version_on_disk(pkg), "9.8.7")
+        self.assertIsNone(self.r.version_on_disk(os.path.join(pkg, "gone")))
+        from xifedit import __version__
+        self.assertEqual(self.r.version_on_disk(os.path.join(ROOT, "xifedit")), __version__)
+
+
 class ItemTypeTests(unittest.TestCase):
     def test_order_and_label(self):
         i18n.set_lang("en")

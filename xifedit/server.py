@@ -10,6 +10,7 @@ import re
 import secrets
 import sys
 import threading
+import time
 import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,6 +25,8 @@ from .update import Updater, UpdateError
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 FACE_FILE = re.compile(r"^(Hm|Hf|Em|Ef|Tm|Tf|M|G)[1-8][ab]\.jpg$")
 ICON_FILE = re.compile(r"^([0-9]{1,5})\.png$")
+RESTARTED_ENV = "XIFEDIT_RESTARTED"           # set for a copy started by "Restart editor"
+RESTART_WAIT = 20                             # seconds the old and new copies wait for each other
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
 
 
@@ -100,6 +103,7 @@ def make_handler(service, token, port, updater=None):
                 "/api/items/browse": lambda: service.browse_items(q),
                 "/api/items/names": lambda: service.item_names(q.get("ids", "")),
                 "/api/item": lambda: service.item_info(int(q["id"])),
+                "/api/restarts": lambda: service.restarts(),
                 "/api/update": lambda: updater.check(force=q.get("force") == "1"),
                 "/api/ingame": lambda: service.ingame(),
             }
@@ -119,6 +123,8 @@ def make_handler(service, token, port, updater=None):
                 "/api/apply": lambda: service.apply(int(body["charid"]), body.get("requests") or [], body.get("options")),
                 "/api/restore": lambda: service.restore(int(body["charid"]), str(body["file"])),
                 "/api/live-remove": lambda: service.live_remove(int(body["charid"]), body.get("items") or []),
+                "/api/restart-world": lambda: service.restart_world(),
+                "/api/restart-editor": lambda: service.restart_editor(),
                 "/api/start-db": lambda: service.start_db(),
                 "/api/stop-db": lambda: service.stop_db(),
                 "/api/lang": lambda: service.set_lang(str(body.get("lang"))),
@@ -165,18 +171,32 @@ def main(argv=None):
     ap.add_argument("--db-port", type=int, default=None, help="database port (default: the world's, from config.json)")
     ap.add_argument("--backup-dir", default=None, help="where backups go (default: <kit>\\backups)")
     ap.add_argument("--no-browser", action="store_true")
-    args = ap.parse_args(argv)
+    given = list(sys.argv[1:] if argv is None else argv)
+    args = ap.parse_args(given)
     try:
         service = Service(args.kit, port=args.db_port, backup_dir=args.backup_dir)
     except EditorError as e:
         print(e)
         return 2
-    try:
-        httpd, url = make_server(service, args.port, Updater(appsettings.get, appsettings.put))
-    except OSError as e:
-        print(i18n.L(f"Port {args.port} is in use (is the editor already running?): {e}",
-                     f"ポート {args.port} は使用中です（エディターがすでに起動していませんか？）：{e}"))
-        return 3
+    # a copy started by "Restart editor" waits for the old one to let go of the port
+    end = time.time() + (RESTART_WAIT if os.environ.get(RESTARTED_ENV) else 0)
+    while True:
+        try:
+            httpd, url = make_server(service, args.port, Updater(appsettings.get, appsettings.put))
+            break
+        except OSError as e:
+            if time.time() < end:
+                time.sleep(0.3)
+                continue
+            print(i18n.L(f"Port {args.port} is in use (is the editor already running?): {e}",
+                         f"ポート {args.port} は使用中です（エディターがすでに起動していませんか？）：{e}"))
+            return 3
+    restart = threading.Event()
+
+    def restart_now():
+        restart.set()
+        httpd.shutdown()                        # serve_forever returns in the main thread, which starts the new copy
+    service.restart_hook = restart_now
     service.start_tracking()                    # when items come into the bags (itemtimes)
     print(f"XI Forever character editor: {url}  (database port {service.db.port}; Ctrl+C to quit)")
     if not args.no_browser:
@@ -187,9 +207,40 @@ def main(argv=None):
         pass
     finally:
         httpd.server_close()
-        if service.db.stop_if_started():
+        if not restart.is_set() and service.db.stop_if_started():
             print("Stopped the database this editor started.")
+    if restart.is_set():
+        start_again(given, args.port)
+        os._exit(0)                             # (the item-times thread and anything else stop with it)
     return 0
+
+
+def start_again(given, port):
+    """Starts a new copy of the editor on its files as they are on disk now, with the same options (and no new browser
+    tab: the page reloads itself), and waits until it answers on the port, so whoever watches this process (the launcher)
+    never sees the port empty. The old copy's database stays as it is."""
+    import socket
+    import subprocess
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    runner = os.path.join(root, "run_editor.py")
+    head = [sys.executable, "-u"] + ([runner] if os.path.isfile(runner) else ["-m", "xifedit.server"])
+    opts = given + ([] if "--no-browser" in given else ["--no-browser"])
+    print("Restarting the editor on its files on disk.", flush=True)
+    try:                                         # the new copy writes where this one did (the launcher's log file)
+        sys.stdout.fileno()
+        out = sys.stdout
+    except (AttributeError, OSError, ValueError):
+        out = None
+    child = subprocess.Popen(head + opts, cwd=root, env=dict(os.environ, **{RESTARTED_ENV: "1"}),
+                             stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT if out else None,
+                             creationflags=0x08000000 if os.name == "nt" else 0)
+    end = time.time() + RESTART_WAIT
+    while time.time() < end and child.poll() is None:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+                return
+        except OSError:
+            time.sleep(0.3)
 
 
 if __name__ == "__main__":

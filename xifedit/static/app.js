@@ -515,6 +515,89 @@ function drawUpdate() {
     } catch (e) { now.disabled = false; now.textContent = L("Update now", "今すぐ更新"); banner(esc(e.message), "bad"); }
   };
 }
+// What runs old code: this editor (its files on disk are newer) and the world's map server (it loaded an older server
+// half of the in-game editor than this editor carries). A bar offers to restart each; looked at now and every 30 s.
+async function checkRestarts() {
+  if (S.restartBusy) return;
+  try { S.restarts = await api("/api/restarts"); } catch { return; }
+  drawRestarts();
+}
+function drawRestarts(note = "", kind = "") {
+  const r = S.restarts, el = $("#restarts");
+  const lines = [], later = S.ui.restartLater || {};
+  const laterBtn = (what) => `<button class="ghost" data-rlater="${what}">${L("Later", "あとで")}</button>`;
+  if (r?.editor.newer && r.editor.can_restart && later.editor !== r.editor.on_disk)
+    lines.push(`<div class="rline"><span>${L(`<b>Editor ${esc(r.editor.on_disk)} is on this PC</b>; this page runs ${esc(r.editor.running)}.`,
+      `<b>エディター ${esc(r.editor.on_disk)} がこのPCにあります</b>（このページは ${esc(r.editor.running)}）。`)}</span>
+      <button id="rsEditor">${L("Restart editor", "エディターを再起動")}</button>
+      <span class="muted small">${L("a few seconds; pending changes stay", "数秒で終わります。変更予定はそのまま残ります")}</span>${laterBtn("editor")}</div>`);
+  if (r?.world.outdated && later.world !== `${r.world.loaded}>${r.world.bundled}`) {
+    const w = r.world, loaded = w.loaded ? esc(w.loaded) : L("an older one (before 2.4.0)", "古いもの（2.4.0 より前）");
+    // before 2.4.0 the world can't take removals while you play; from 2.4.0 on a restart only brings the newer copy
+    const why = w.loaded ? L("a restart brings it in when it suits you", "都合のよいときに再起動すれば読み込まれます")
+      : L("needed to remove items while you play", "プレイ中の削除に必要");
+    const hint = note ? "" : w.launcher === "running" ? L("You're in the game: quit it first (the map server stays up), or STOP and PLAY in the launcher.", "ゲーム中です。先にゲームを終了するか（マップサーバーは動き続けます）、ランチャーで STOP してから PLAY してください。")
+      : w.launcher == null ? L("The launcher isn't taking requests (is it open?): STOP and PLAY there instead.", "ランチャーがリクエストを受け付けていません（開いていますか？）。代わりにランチャーで STOP してから PLAY してください。")
+      : L("Nobody is in the world now: the restart takes about a minute.", "今はワールドに誰もいません。再起動は1分ほどで終わります。");
+    lines.push(`<div class="rline"><span>${L(`<b>The map server runs the in-game editor's server half ${loaded}</b>; this editor carries ${esc(w.bundled)} (${why}).`,
+      `<b>マップサーバーが読み込んでいるゲーム内エディターのサーバー側は ${loaded}</b> です。このエディターは ${esc(w.bundled)} を持っています（${why}）。`)}</span>
+      <button id="rsWorld" ${w.launcher === "kept" || w.launcher === "idle" ? "" : "class=\"ghost\""}>${L("Restart map server", "マップサーバーを再起動")}</button>
+      ${hint ? `<span class="muted small">${hint}</span>` : ""}${laterBtn("world")}</div>`);
+  }
+  if (note) lines.push(`<div class="rline ${kind}">${note}</div>`);
+  el.className = lines.length ? "banner update" : "banner update hidden";
+  el.innerHTML = lines.join("");
+  const ed = $("#rsEditor");
+  if (ed) ed.onclick = restartEditor;
+  const wb = $("#rsWorld");
+  if (wb) wb.onclick = restartWorld;
+  // "Later": this version is not offered again until the page is opened again
+  el.querySelectorAll("[data-rlater]").forEach((b) => b.onclick = () => {
+    S.ui.restartLater = { ...(S.ui.restartLater || {}),
+      [b.dataset.rlater]: b.dataset.rlater === "editor" ? r.editor.on_disk : `${r.world.loaded}>${r.world.bundled}` };
+    drawRestarts();
+  });
+}
+async function restartWorld() {
+  S.restartBusy = true;
+  drawRestarts(L("Asking the launcher…", "ランチャーに依頼しています…"));
+  let r;
+  try { r = await api("/api/restart-world", {}); } catch (e) { S.restartBusy = false; drawRestarts(esc(e.message), "bad"); return; }
+  if (!r.ok) { S.restartBusy = false; await checkRestarts(); drawRestarts(esc(r.message), "bad"); return; }
+  drawRestarts(`${esc(r.message)} <span class="muted small">${L("Waiting for the map server…", "マップサーバーを待っています…")}</span>`);
+  // the launcher has started it: wait until the new server half says it is loaded
+  for (let i = 0; i < 60; i++) {
+    await new Promise((res) => setTimeout(res, 3000));
+    try { S.restarts = await api("/api/restarts"); } catch { continue; }
+    if (!S.restarts.world.outdated && S.restarts.world.map_running) {
+      S.restartBusy = false;
+      drawRestarts(esc(L(`The map server is up with server half ${S.restarts.world.loaded}. Removing items while you play works now.`,
+        `マップサーバーがサーバー側 ${S.restarts.world.loaded} で起動しました。プレイ中の削除が使えます。`)), "ok");
+      await loadStatus();
+      if (S.charid) await loadState();
+      return;
+    }
+  }
+  S.restartBusy = false;
+  drawRestarts(esc(L("The map server hasn't come up with the new server half yet: look at the launcher's window.", "新しいサーバー側でマップサーバーがまだ起動していません。ランチャーの画面を確認してください。")), "bad");
+}
+async function restartEditor() {
+  const want = S.restarts?.editor.on_disk;
+  S.restartBusy = true;
+  drawRestarts(L(`Restarting the editor on ${esc(want)}…`, `エディターを ${esc(want)} で再起動しています…`));
+  try { await api("/api/restart-editor", {}); } catch (e) { S.restartBusy = false; drawRestarts(esc(e.message), "bad"); return; }
+  // the new copy has a new page (and a new key): reload once it serves its own version
+  for (let i = 0; i < 60; i++) {
+    await new Promise((res) => setTimeout(res, 700));
+    try {
+      const page = await (await fetch("/", { cache: "no-store" })).text();
+      if (page.includes(`v${want} `)) { location.reload(); return; }
+    } catch { /* between the two copies */ }
+  }
+  S.restartBusy = false;
+  drawRestarts(esc(L("The editor didn't come back: start it again from the launcher (or run_editor).", "エディターが戻りませんでした。ランチャー（または run_editor）からもう一度起動してください。")), "bad");
+}
+
 function updateCard() {
   const u = S.update || {};
   const line = u.error ? esc(u.error) : !u.enabled ? L("Not checking.", "確認していません。")
@@ -561,6 +644,24 @@ const BAG_SORTS = () => [["slot", L("Bag order", "収納順"), 1], ["name", L("N
   ["type", L("Type", "種類"), 1], ["level", L("Level", "レベル"), -1], ["qty", L("Qty", "個数"), -1]];
 const gotText = (t) => t == null ? L("before tracking", "記録開始前")
   : new Date(t * 1000).toLocaleString(S.lang === "ja" ? "ja-JP" : undefined, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+// the groups of each sort (none for bag order, name and quantity)
+const dayText = (t) => {
+  if (t == null) return L("Before tracking", "記録開始前");
+  const d = new Date(t * 1000), today = new Date(), y = new Date(Date.now() - 86400000);
+  if (d.toDateString() === today.toDateString()) return L("Today", "今日");
+  if (d.toDateString() === y.toDateString()) return L("Yesterday", "昨日");
+  return d.toLocaleDateString(S.lang === "ja" ? "ja-JP" : undefined, { year: "numeric", month: "long", day: "numeric", weekday: "short" });
+};
+// an item's menu split in two: "武器：片手剣" -> ["武器", "片手剣"] ("Weapons: Sword" -> ["Weapons", "Sword"])
+const typeParts = (it) => {
+  const t = it.type || L("Other", "その他"), sep = L(": ", "："), i = t.indexOf(sep);
+  return i < 0 ? [t, ""] : [t.slice(0, i), t.slice(i + sep.length)];
+};
+const BAG_GROUPS = {
+  type: (it) => typeParts(it)[0],
+  got: (it) => dayText(it.got),
+  level: (it) => (it.level ? `Lv ${Math.max(1, Math.floor(it.level / 10) * 10)}–${Math.floor(it.level / 10) * 10 + 9}` : L("No level (not gear)", "レベルなし（装備以外）")),
+};
 // a bag item's key: its place and what is there (a pick stays only while the same item is in that place)
 const bagKey = (bag, it) => `${bag}:${it.slot}:${it.item}`;
 
@@ -598,10 +699,27 @@ function bagsHtml(s) {
   const items = sortBagItems(bag.items);
   const free = items.filter((it) => !queuedRm(it));
   const allOn = free.length > 0 && free.every((it) => sel.has(bagKey(bag.id, it)));
+  // grouped by what they are sorted by, a header (one tile's room) before each group; the second line says what the
+  // sort is about first
+  const groupOf = BAG_GROUPS[key];
+  const counts = {};
+  if (groupOf) items.forEach((it) => { const g = groupOf(it); counts[g] = (counts[g] || 0) + 1; });
+  let lastGroup = null;
   const tiles = items.map((it) => {
     const rq = queuedRm(it), k = bagKey(bag.id, it);
-    const sub = [it.type, it.level ? `Lv${it.level}` : "", gotText(it.got)].filter(Boolean).join(" · ");
-    return `<div class="tile ${rq ? "pending" : ""} ${sel.has(k) ? "sel" : ""}" data-iid="${it.item}" data-k="${k}">
+    const lv = it.level ? `Lv${it.level}` : "";
+    const sub = ({
+      type: [typeParts(it)[1], lv, it.jobs, it.level ? "" : gotText(it.got)],
+      level: [lv, it.jobs, it.type],
+      got: [gotText(it.got), it.type],
+      qty: [it.qty > 1 ? L(`${it.qty} in the stack`, `${it.qty}個`) : "", it.type],
+    }[key] || [it.type, lv, gotText(it.got)]).filter(Boolean).join(" · ");
+    let head = "";
+    if (groupOf && groupOf(it) !== lastGroup) {
+      lastGroup = groupOf(it);
+      head = `<div class="ghead"><span>${esc(lastGroup)}</span><b>${counts[lastGroup]}</b></div>`;
+    }
+    return `${head}<div class="tile ${rq ? "pending" : ""} ${sel.has(k) ? "sel" : ""}" data-iid="${it.item}" data-k="${k}">
       <input type="checkbox" data-isel="${k}" ${sel.has(k) ? "checked" : ""} ${rq ? "disabled" : ""} aria-label="${L("pick", "選択")}">
       ${iconImg(it.item)}<span class="tname"><span class="tline">${esc(it.name)}${it.qty > 1 ? `<b class="qty"> ×${it.qty}</b>` : ""}${it.equipped ? `<span class="tag main">${L("E", "装")}</span>` : ""}</span><span class="tsub">${esc(sub)}</span></span>
       <button class="x" data-rm="${bag.id}:${it.slot}" data-label="${esc(it.name)}" ${rq ? "disabled" : ""} title="${L("Remove", "削除")}">✕</button></div>`;
@@ -662,16 +780,41 @@ async function removeFromBags(picks) {
 
 // Every item of the bag on one screen: as many columns as it takes for the rows to fit the window's height (tiles no
 // narrower than 150 px; past that the page scrolls).
-const TILE_H = 32, TILE_MIN_W = 150;
+// As big as the screen allows: the tallest tiles (32 to 56 px; their text and icon grow with them) whose rows fit the
+// window's height, each tile at least 5 times as wide as it is tall. Tiles run down the columns, like a list, so a
+// group's header (one tile's room) sits above its items; a header that would end a column moves to the next one.
+// Past the smallest size the page scrolls.
+const TILE_MIN_H = 32, TILE_MAX_H = 56, TILE_RATIO = 5;
 function fitTiles() {
   const grid = $("#panel .tiles");
   if (!grid) return;
-  grid.style.gridTemplateColumns = "";
-  const n = grid.children.length, top = grid.getBoundingClientRect().top + window.scrollY;
-  const rows = Math.max(1, Math.floor((innerHeight - top - 12) / TILE_H));
-  const autoCols = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
-  const cols = Math.min(Math.ceil(n / rows), Math.floor(grid.clientWidth / TILE_MIN_W));
-  if (cols > autoCols) grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  grid.querySelectorAll(".gap").forEach((e) => e.remove());
+  const cells = [...grid.children];
+  const availH = innerHeight - (grid.getBoundingClientRect().top + window.scrollY) - 14, W = grid.clientWidth;
+  const lay = (rows) => {                       // where the gaps go, and how many cells that makes
+    const gaps = [];
+    let at = 0;
+    cells.forEach((c, i) => {
+      if (c.classList.contains("ghead") && rows > 1 && at % rows === rows - 1) { gaps.push(i); at++; }
+      at++;
+    });
+    return { rows, gaps, cols: Math.ceil(at / rows) };
+  };
+  let pick = null;
+  for (let h = TILE_MAX_H; h >= TILE_MIN_H && !pick; h -= 2) {
+    const l = lay(Math.max(1, Math.floor(availH / h)));
+    if (W / l.cols >= h * TILE_RATIO) pick = { ...l, h };
+  }
+  if (!pick) {                                  // a small window: the smallest tiles, as many columns as fit, then scroll
+    const cols = Math.max(1, Math.floor(W / (TILE_MIN_H * TILE_RATIO)));
+    let rows = Math.ceil(cells.length / cols), l = lay(rows);
+    while (l.cols > cols) l = lay(++rows);
+    pick = { ...l, h: TILE_MIN_H };
+  }
+  pick.gaps.reverse().forEach((i) => { const g = document.createElement("div"); g.className = "gap"; cells[i].before(g); });
+  grid.style.setProperty("--th", `${pick.h}px`);
+  grid.style.gridTemplateRows = `repeat(${pick.rows}, ${pick.h}px)`;
+  grid.style.gridTemplateColumns = `repeat(${pick.cols}, minmax(0, 1fr))`;
 }
 window.addEventListener("resize", () => { if (S.tab === "bags") fitTiles(); });
 
@@ -696,6 +839,14 @@ function bindBags(p) {
     const a = e.shiftKey ? rows.findIndex((r) => r.dataset.k === S.ui.iselLast) : -1;
     if (a >= 0) { const b = rows.indexOf(row); keys = rows.slice(Math.min(a, b), Math.max(a, b) + 1).filter(usable).map((r) => r.dataset.k); }
     S.ui.iselLast = k;
+    setPicks(on ? [...(S.ui.isel || []), ...keys] : (S.ui.isel || []).filter((x) => !keys.includes(x)));
+  });
+  // a group's header picks (or unpicks) the whole group
+  p.querySelectorAll(".ghead").forEach((h) => h.onclick = () => {
+    const keys = [];
+    for (let el = h.nextElementSibling; el && !el.classList.contains("ghead"); el = el.nextElementSibling)
+      if (el.classList.contains("tile") && usable(el)) keys.push(el.dataset.k);
+    const on = keys.some((k) => !(S.ui.isel || []).includes(k));
     setPicks(on ? [...(S.ui.isel || []), ...keys] : (S.ui.isel || []).filter((x) => !keys.includes(x)));
   });
   const all = $("#bagAll", p);
@@ -1702,3 +1853,5 @@ $("#clearBtn").onclick = () => { S.queue = []; S.bypass = []; queueChanged(); };
 setInterval(() => loadStatus().then(() => { if (S.queue.length) schedulePlan(); }).catch(() => {}), 15000);
 boot();
 checkUpdate();
+checkRestarts();
+setInterval(checkRestarts, 30000);

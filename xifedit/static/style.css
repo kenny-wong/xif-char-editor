@@ -147,21 +147,30 @@ html:lang(ja) .face.current span::after { content: " 現在"; }
 .bagbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 6px; }
 .bagbar .grow { flex: 1; }
 .bagbar button, .bagtabs button { padding: 3px 9px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 4px; }
-.tile { display: flex; align-items: center; gap: 5px; height: 32px; padding: 0 4px; border-radius: 5px; cursor: pointer; user-select: none; min-width: 0; }
+.tiles { --th: 32px; display: grid; grid-auto-flow: column; grid-template-rows: repeat(16, var(--th));
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 0 6px; }
+.tile { display: flex; align-items: center; gap: calc(var(--th) * .18); height: var(--th); padding: 0 6px; border-radius: 6px;
+  cursor: pointer; user-select: none; min-width: 0; }
 .tile:hover { background: #20283a; }
 .tile.sel { background: #1c2c46; box-shadow: inset 3px 0 0 var(--accent2); }
 .tile.pending { background: #241f36; opacity: .7; }
-.tile input { margin: 0; flex: none; }
-.tile .icon { width: 28px; height: 28px; }
-.tile .tname { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.15; }
+.tile input { margin: 0; flex: none; width: calc(var(--th) * .34); height: calc(var(--th) * .34); max-width: 18px; max-height: 18px; }
+.tile .icon { width: min(40px, calc(var(--th) - 6px)); height: min(40px, calc(var(--th) - 6px)); }
+.tile .tname { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
 .tile .tline, .tile .tsub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tile .tline { font-size: 13px; }
-.tile .tsub { font-size: 10.5px; color: var(--muted); }
+.tile .tline { font-size: max(13px, calc(var(--th) * .33)); }
+.tile .tsub { font-size: max(10.5px, calc(var(--th) * .245)); color: var(--muted); }
 .tile .qty { font-weight: 600; color: var(--accent); }
-.tile .tag { font-size: 10px; padding: 0 4px; }
-.tile button.x { flex: none; padding: 0 5px; font-size: 11px; line-height: 18px; border-color: transparent; background: transparent; color: #ffb3b3; visibility: hidden; }
+.tile .tag { font-size: max(10px, calc(var(--th) * .21)); padding: 0 4px; }
+.tile button.x { flex: none; padding: 0 6px; font-size: max(11px, calc(var(--th) * .25)); line-height: 1.6; border-color: transparent;
+  background: transparent; color: #ffb3b3; visibility: hidden; }
 .tile:hover button.x:not(:disabled) { visibility: visible; border-color: #6b3036; }
+.ghead { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; height: var(--th); padding: 0 6px 4px;
+  border-bottom: 1px solid #4a5677; color: var(--accent); font-weight: 600; font-size: max(12px, calc(var(--th) * .3));
+  cursor: pointer; user-select: none; min-width: 0; }
+.ghead span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ghead b { color: var(--muted); font-weight: 400; font-size: .85em; }
+.ghead:hover { color: #f0d488; }
 .warnline { color: #ffd9a0; }
 #itip { position: fixed; z-index: 20; max-width: 380px; min-width: 220px; padding: 10px 12px; pointer-events: none;
   background: linear-gradient(#1b2440f2, #10162af2); border: 1px solid #8a94b8; border-radius: 6px;
@@ -176,3 +185,7 @@ html:lang(ja) .face.current span::after { content: " 現在"; }
 main.wide { grid-template-columns: 150px minmax(0, 1fr); }
 main.wide aside { display: none; }
 @media (max-width: 1100px) { main.wide { grid-template-columns: 1fr; } }
+#restarts { flex-direction: column; align-items: stretch; gap: 6px; }
+#restarts .rline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#restarts .rline.bad { color: #ffb3b3; }
+#restarts .rline.ok { color: var(--ok); }

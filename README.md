@@ -12,6 +12,11 @@ It also comes as a window **inside the game**: an Ashita add-on that edits your 
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
 
+**New in 2.5.0**
+- **Restart buttons when something runs old code.** A bar at the top offers **Restart editor** when the editor's files on this PC are newer than the copy running (it starts again on them in a few seconds and the page reloads; pending changes stay), and **Restart map server** when the world runs an older server half of the in-game editor than this editor carries (it puts the new one in, then asks the XI Forever launcher to restart the map server, the way the World monitor's Server tab does). The launcher restarts it between games only: while you're in the game, quit first (the map server stays up), or STOP and PLAY. **Later** hides a bar until the page is opened again.
+- **Bigger tiles on bigger screens.** The Bags tab picks the largest tiles (and text and icons) that still show every item of the bag on one screen.
+- **Grouped by the sort.** Sorted by type, the bag is grouped by the auction house's top menus (Weapons, Armor, Materials…) with each item's own menu, level and jobs; by time got, by day (Today, Yesterday, a date, Before tracking); by level, in steps of ten. Click a group's header to pick the whole group.
+
 **New in 2.4.0**
 - **Bags is its own tab**, one bag at a time, with every item of the bag on one screen (up to 80): compact tiles, as many columns as the window needs. The Pending changes column steps aside on this tab while nothing is queued.
 - **Remove items while you play.** With the world running and the character logged in, removals happen in the game at once (within about 3 seconds), after a yes and a backup. This needs the in-game editor's server half 2.4.0 (In-game add-on tab › Update, then STOP and PLAY the world once). The server takes the request from the editor through a file in its own `log` folder and removes the item the same way the in-game editor does, with the same checks (equipped items are refused). With the world stopped, removals queue up as before. While playing, the tab refreshes every 15 seconds.
@@ -240,6 +245,7 @@ The in-game editor's tests need no database: they run its Lua files in LuaJIT th
 - `xifedit\db.py`: the database login (from the launcher's `config.json`), safety checks, starting and stopping the database, backups (with the launcher's own code).
 - `xifedit\service.py`, `xifedit\server.py`, `xifedit\static\`: the page and its JSON API. Requests that change things need the page's own token.
 - `xifedit\i18n.py`: the two languages. Every text is written in both, `L(en, ja)`, where it is used. The Japanese game names come from `xifedit\clientnames.py`, which reads the client's string tables (`d_msg`) and item files.
+- `xifedit\restarts.py`: the Restart editor / Restart map server bar (asks the launcher through its `logs` folder).
 - `xifedit\live.py`: removals while the world runs, handed to the in-game editor's server half through files in the server's `log` folder.
 - `xifedit\itemart.py`: item icons and the item window's text, read from the client's item files.
 - `xifedit\itemtimes.py`: when items came into the bags, noted while the editor runs (`%LOCALAPPDATA%\XIForeverCharEditor\item-times-<world>.json`).

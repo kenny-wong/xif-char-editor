@@ -5,10 +5,10 @@ import struct
 import threading
 import time
 
-from . import appsettings, clientnames, i18n, ingame, itemart, itemtimes, live
+from . import __version__, appsettings, clientnames, i18n, ingame, itemart, itemtimes, live, restarts
 from . import rules as R
-from .character import (Catalog, Character, Editor, EditError, EQUIP_SLOTS_JA, face_label, item_type, locker_text,
-                        mission_steps, vana_now, write)
+from .character import (Catalog, Character, Editor, EditError, EQUIP_SLOTS_JA, face_label, item_type, jobs_text,
+                        locker_text, mission_steps, vana_now, write)
 from .db import BOT_ACCOUNT_BASE, Database, EditorError, map_server_running, write_blockers
 
 # an item window's slot names, as the game writes them: (bits of item_equipment.slot, English, Japanese)
@@ -43,6 +43,7 @@ class Service:
         self.art = itemart.ItemArt(cfg.get("ffxi_client_dir") or "")      # item icons and help texts, from the client
         self.times = itemtimes.ItemTimes(itemtimes.path_for(kit))         # when items came into the bags
         self._tracking = None
+        self.restart_hook = None              # set by server.main: starts the editor again on its files on disk
 
     # -- when items came into the bags (itemtimes): a look once a minute while the editor runs --
     def start_tracking(self, every=TRACK_EVERY):
@@ -83,6 +84,65 @@ class Service:
         for cid, items in bags.items():
             self.times.update(cid, items)
         return len(bags)
+
+    # -- what runs old code, and restarting it (restarts.py) --
+    def restarts(self):
+        """{"editor": {running, on_disk, newer, can_restart}, "world": {...}}: the editor's own version against the one on
+        disk, and the map server's server half against the one this editor carries."""
+        on_disk = restarts.version_on_disk(os.path.dirname(os.path.abspath(__file__)))
+        editor = {"running": __version__, "on_disk": on_disk, "newer": bool(on_disk) and on_disk != __version__,
+                  "can_restart": self.restart_hook is not None}
+        running_map = map_server_running()
+        ig = self.addon.status(running_map)
+        bundled, installed = ig["bundled"]["server"], ig["installed"]["server"]
+        world = {"map_running": running_map, "bundled": bundled, "installed": installed, "loaded": None,
+                 "outdated": False, "launcher": restarts.launcher_alive(self.db.kit)}
+        if running_map and installed:                 # (a world without the in-game editor has nothing to restart for)
+            world["loaded"] = self.live.alive()       # (None: a server half older than 2.4.0, which says nothing)
+            world["outdated"] = world["loaded"] != bundled
+        return {"editor": editor, "world": world}
+
+    def restart_world(self):
+        """Puts this editor's server half into the world (when the one there is older) and asks the launcher to restart
+        the map server so it loads it. Returns {"ok", "message", "installed"}."""
+        with self.lock:
+            st = self.restarts()["world"]
+            installed = False
+            if st["installed"] and st["installed"] != st["bundled"]:
+                self.addon.install(autoload=bool(self.addon.status(st["map_running"]).get("autoload")))
+                installed = True
+            if not st["map_running"]:
+                return {"ok": True, "installed": installed, "message": i18n.L(
+                    "The world is stopped: it loads the new server half at the next PLAY.",
+                    "ワールドは停止中です。次の PLAY で新しいサーバー側が読み込まれます。")}
+            state = st["launcher"]
+            if state is None:
+                return {"ok": False, "installed": installed, "message": i18n.L(
+                    "No launcher takes requests right now (is it open?). STOP and PLAY the world in the launcher instead.",
+                    "今はリクエストを受け付けるランチャーがありません（ランチャーは開いていますか？）。"
+                    "代わりにランチャーでワールドを STOP してから PLAY してください。")}
+            if state == "running":
+                return {"ok": False, "installed": installed, "message": i18n.L(
+                    "You're in the game: restarting the map server would throw you out. Quit the game (the map server "
+                    "stays up) and press Restart again, or STOP and PLAY in the launcher.",
+                    "ゲーム中です。マップサーバーを再起動するとゲームから切断されます。ゲームを終了してから（マップサーバーは"
+                    "動き続けます）もう一度「再起動」を押すか、ランチャーで STOP してから PLAY してください。")}
+            ok, message = restarts.ask_launcher(self.db.kit, "restart")
+            if ok is None:
+                message = i18n.L("The launcher didn't answer. Look at its window, or STOP and PLAY there.",
+                                 "ランチャーから返事がありません。ランチャーの画面を確認するか、そこで STOP してから PLAY してください。")
+            elif ok:
+                message = i18n.L("The launcher is restarting the map server. It takes a minute or so.",
+                                 "ランチャーがマップサーバーを再起動しています。1分ほどかかります。")
+            return {"ok": bool(ok), "installed": installed, "message": message}
+
+    def restart_editor(self):
+        """Starts the editor again on its files as they are on disk (server.main does it, through restart_hook)."""
+        if self.restart_hook is None:
+            raise EditorError(i18n.L("This copy of the editor can't restart itself: close it and start it again.",
+                                     "このエディターは自分で再起動できません。閉じてから、もう一度起動してください。"))
+        threading.Timer(0.3, self.restart_hook).start()       # after this answer has gone out
+        return {"ok": True}
 
     # -- changes made at once in the running world (live.py and the in-game editor's server half) --
     def live_state(self, conn, charid):
@@ -418,6 +478,7 @@ class Service:
             worn = {where: eslot for eslot, where in c.equip.items()}
             got, since = self.times.update(c.charid, {k: r["item"] for k, r in c.items.items()})
             by_id = cat.browser(conn)["by_id"]
+            era_jobs = [j for j in range(1, len(R.JOBS) + 1) if self.rules.job_in_era(j)]
 
             def bag_item(loc, s, r):
                 it = by_id.get(r["item"])
@@ -428,6 +489,7 @@ class Service:
                         "worn": None if eslot is None else (i18n.L(R.EQUIP_SLOTS[eslot], EQUIP_SLOTS_JA[eslot])
                                                             if 0 <= eslot < len(R.EQUIP_SLOTS) else str(eslot)),
                         "type": type_label, "type_key": type_key, "level": it["level"] if it else 0,
+                        "jobs": jobs_text(it["jobs"], era_jobs) if it else "",
                         "rare": bool(it and it["rare"]), "ex": bool(it and it["ex"])}
             incoming = sorted(d["slot"] for d in c.delivery if d["box"] == R.DELIVERY_IN)   # the box shows the first 8
             quests = {}
