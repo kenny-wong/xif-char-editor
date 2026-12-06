@@ -138,21 +138,31 @@ html:lang(ja) .face.current span::after { content: " 現在"; }
 .list .item .grow.clip { min-width: 0; }
 .list .item .info { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* bags: the game's item icons, picking several items, sorting, and the item window on hover */
+/* the Bags tab: one bag at a time, every item on one screen (up to 80: 5 columns x 16 rows at 32 px), the game's icons,
+   picking several items, sorting; the item window on hover */
 .icon { width: 32px; height: 32px; flex: none; }
 .icon.gone { visibility: hidden; }
-.bagbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 10px; }
+.bagtabs { display: flex; flex-wrap: wrap; gap: 4px; margin: -4px 0 6px; }
+.bagtabs button.on { background: var(--panel); }
+.bagbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 6px; }
 .bagbar .grow { flex: 1; }
-.grid2.bags { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
-.grid2.bags .bag.full { grid-column: 1 / -1; }
-.bag.full .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); align-content: start; }
-.bag.full .list .item:last-child { border-bottom: 1px solid var(--line); }
-.bag h4 { display: flex; align-items: baseline; gap: 8px; }
-.bag h4 .pickall { margin-left: auto; color: var(--muted); font-weight: 400; }
-.list .item.bagitem { cursor: pointer; user-select: none; gap: 8px; }
-.list .item.bagitem:hover { background: #20283a; }
-.list .item.bagitem.sel { background: #1c2c46; box-shadow: inset 3px 0 0 var(--accent2); }
-.list .item.bagitem .grow { line-height: 1.35; }
+.bagbar button, .bagtabs button { padding: 3px 9px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 4px; }
+.tile { display: flex; align-items: center; gap: 5px; height: 32px; padding: 0 4px; border-radius: 5px; cursor: pointer; user-select: none; min-width: 0; }
+.tile:hover { background: #20283a; }
+.tile.sel { background: #1c2c46; box-shadow: inset 3px 0 0 var(--accent2); }
+.tile.pending { background: #241f36; opacity: .7; }
+.tile input { margin: 0; flex: none; }
+.tile .icon { width: 28px; height: 28px; }
+.tile .tname { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.15; }
+.tile .tline, .tile .tsub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .tline { font-size: 13px; }
+.tile .tsub { font-size: 10.5px; color: var(--muted); }
+.tile .qty { font-weight: 600; color: var(--accent); }
+.tile .tag { font-size: 10px; padding: 0 4px; }
+.tile button.x { flex: none; padding: 0 5px; font-size: 11px; line-height: 18px; border-color: transparent; background: transparent; color: #ffb3b3; visibility: hidden; }
+.tile:hover button.x:not(:disabled) { visibility: visible; border-color: #6b3036; }
+.warnline { color: #ffd9a0; }
 #itip { position: fixed; z-index: 20; max-width: 380px; min-width: 220px; padding: 10px 12px; pointer-events: none;
   background: linear-gradient(#1b2440f2, #10162af2); border: 1px solid #8a94b8; border-radius: 6px;
   box-shadow: 0 6px 24px rgba(0,0,0,.55); font-size: 13px; line-height: 1.45; }
@@ -162,3 +172,7 @@ html:lang(ja) .face.current span::after { content: " 現在"; }
 #itip .itip-help { margin-top: 4px; white-space: pre-line; color: #f2f2e6; }
 #itip .itip-jobs { margin-top: 4px; color: #c9d3ff; }
 #itip .itip-more { margin-top: 8px; padding-top: 6px; border-top: 1px solid #3a4566; }
+.bagtabs .grow { flex: 1; }
+main.wide { grid-template-columns: 150px minmax(0, 1fr); }
+main.wide aside { display: none; }
+@media (max-width: 1100px) { main.wide { grid-template-columns: 1fr; } }

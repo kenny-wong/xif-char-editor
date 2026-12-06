@@ -209,6 +209,65 @@ class ItemTimesTests(unittest.TestCase):
         self.assertNotEqual(itemtimes.path_for(r"C:\a"), itemtimes.path_for(r"C:\b"), "one file per world")
 
 
+class LiveTests(unittest.TestCase):
+    """live.py: the requests the editor hands the running world, and its answers (a fake server answers here)."""
+
+    def setUp(self):
+        from xifedit import live
+        self.live_mod = live
+        self.server = tempfile.mkdtemp(prefix="xifedit-live-")
+        os.makedirs(os.path.join(self.server, "log"))
+        self.now = [1000.0]
+        self.live = live.Live(self.server, clock=lambda: self.now[0], sleep=self.serve)
+        self.answer = lambda line: "ok|done " + line.split()[4]        # the fake server's answer to a request line
+        self.served = []
+
+    def serve(self, seconds):
+        """Time passes; the fake server takes the request file, if there is one, and answers it."""
+        self.now[0] += seconds
+        req = os.path.join(self.server, "log", self.live_mod.REQUESTS)
+        if os.path.exists(req):
+            with open(req, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            os.remove(req)
+            self.served.extend(lines)
+            with open(os.path.join(self.server, "log", self.live_mod.ANSWERS), "a", encoding="utf-8") as f:
+                for line in lines:
+                    f.write(f"{line.split()[0]}|{self.answer(line)}\n")
+
+    def test_alive(self):
+        beat = os.path.join(self.server, "log", self.live_mod.ALIVE)
+        self.assertIsNone(self.live.alive(), "no heartbeat file")
+        with open(beat, "w") as f:
+            f.write("2.3.0 995")
+        self.assertEqual(self.live.alive(), "2.3.0")
+        self.now[0] = 1100
+        self.assertIsNone(self.live.alive(), "an old heartbeat: the world stopped")
+
+    def test_send_and_answers(self):
+        out = self.live.send(7, "ja", [("remove", [0, 4, 4112]), ("remove", [5, 1, 4096])])
+        self.assertEqual(out, [("ok", "done 0"), ("ok", "done 5")])
+        self.assertTrue(all(" 7 ja remove " in line for line in self.served))
+        self.assertFalse(os.path.exists(os.path.join(self.server, "log", self.live_mod.ANSWERS)), "answers taken")
+
+    def test_others_answers_are_kept(self):
+        with open(os.path.join(self.server, "log", self.live_mod.ANSWERS), "w", encoding="utf-8") as f:
+            f.write("someone-else|ok|theirs\n")
+        self.live.send(7, "en", [("remove", [0, 4, 4112])])
+        with open(os.path.join(self.server, "log", self.live_mod.ANSWERS), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "someone-else|ok|theirs\n")
+
+    def test_no_answer_in_time(self):
+        self.answer = None
+        self.live.sleep = lambda s: self.now.__setitem__(0, self.now[0] + s)    # a world that never reads
+        self.assertEqual(self.live.send(7, "en", [("remove", [0, 4, 4112])]), [("timeout", "")])
+
+    def test_detokenize(self):
+        text = "{it:4112|potion}×2をかばんから削除しました。{ki:3|map}"
+        self.assertEqual(self.live_mod.detokenize(text, lambda i, en: "ポーション" if i == 4112 else en),
+                         "ポーション×2をかばんから削除しました。map")
+
+
 class ItemTypeTests(unittest.TestCase):
     def test_order_and_label(self):
         i18n.set_lang("en")

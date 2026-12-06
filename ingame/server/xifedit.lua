@@ -20,7 +20,7 @@ require('modules/module_utils')
 
 local m = {} -- (a plain table: this file overrides nothing)
 
-local VERSION = '2.3.0'
+local VERSION = '2.4.0'
 local PREFIX = 'xifedit:'
 local COOP_CONFIG = 'modules/custom/lua/coop_config.lua'     -- written by the launcher at every PLAY
 
@@ -3316,6 +3316,97 @@ end
 
 xi.module.registerCommand('xifedit', command)
 
+-- ---------------------------------------------------------------------------------------------- the desktop app, live
+-- While the world runs, the desktop app writes no character itself: the server keeps characters in memory and would
+-- write over the edit. For a character who is logged in, it hands the change to this module instead, through files in
+-- the server's log folder (a folder only this PC can write to):
+--   log/xifedit-live-in.txt   the app's requests, one per line: <request id> <charid> <en|ja> remove <bag> <slot> <item>
+--   log/xifedit-live-out.txt  the answers, added at the end: <request id>|ok|<text>, |error|<text> or |offline|<text>
+-- At every time server tick (2.4 s) the requests are read, the file is deleted, and each request goes through the same
+-- edit and the same refusals as the add-on's "!xifedit remove". Each tick also writes log/xifedit-live.txt,
+-- "<VERSION> <os.time()>", so the app knows this module is loaded and the world is ticking.
+local LIVE = { input = 'log/xifedit-live-in.txt', output = 'log/xifedit-live-out.txt', alive = 'log/xifedit-live.txt' }
+local LIVE_EDITS = { remove = true }
+
+-- open / remove / find: io.open, os.remove and GetPlayerByID (the tests pass their own)
+local function liveTick(open, remove, find)
+    open, remove, find = open or io.open, remove or os.remove, find or GetPlayerByID
+    local beat = open(LIVE.alive, 'w')
+    if beat then
+        beat:write(string.format('%s %d', VERSION, os.time()))
+        beat:close()
+    end
+
+    local f = open(LIVE.input, 'r')
+    if not f then
+        return
+    end
+
+    local text = f:read('*a') or ''
+    f:close()
+    remove(LIVE.input)
+    local answers = {}
+    for request in text:gmatch('[^\r\n]+') do
+        local words = {}
+        for w in request:gmatch('%S+') do
+            words[#words + 1] = w
+        end
+
+        local id, charid, action = words[1], tonumber(words[2]), words[4]
+        cur = words[3] == 'ja' and 'ja' or 'en'
+        local kind, said = 'error', L('Unknown request.', '不明な依頼です。')
+        local player = nil
+        if charid then
+            local okFind, found = pcall(find, charid)
+            player = okFind and found or nil
+        end
+
+        if id == nil or not LIVE_EDITS[action or ''] then
+            kind = 'error'
+        elseif player == nil then
+            kind, said = 'offline', L('The character is not logged in.', 'キャラクターはログインしていません。')
+        else
+            local code, why = refusal(player)
+            if code then
+                said = why
+            else
+                local ok, did, err = pcall(edits[action], player, (table.unpack or unpack)(words, 5))
+                if not ok then
+                    print('[xifedit] live: ' .. tostring(did))
+                    said = L('Something went wrong on the server; nothing more was changed.',
+                        'サーバーで問題が起きました。これ以上は何も変更していません。')
+                elseif did then
+                    kind, said = 'ok', did
+                else
+                    said = err
+                end
+            end
+        end
+
+        answers[#answers + 1] = string.format('%s|%s|%s', id or '?', kind, (tostring(said or ''):gsub('[\r\n]', ' ')))
+    end
+
+    cur = 'en'
+    local out = #answers > 0 and open(LIVE.output, 'a')
+    if out then
+        out:write(table.concat(answers, '\n') .. '\n')
+        out:close()
+    end
+end
+
+if Module ~= nil then                 -- (the loader's Module; the tests load this file without it)
+    local live = Module:new('xifedit_live')
+    live:addOverride('xi.server.onTimeServerTick', function(...)
+        local result = super(...)
+        local ok, err = pcall(liveTick)
+        if not ok then
+            print('[xifedit] live: ' .. tostring(err))
+        end
+
+        return result
+    end)
+end
+
 -- for the tests (tests/test_ingame.py): the guard on its own
 m.refusal = refusal
 m.worldIsPrivate = worldIsPrivate
@@ -3323,5 +3414,7 @@ m.command = command
 m.edits = edits
 m.paths = paths
 m.line = line                         -- (the Japanese escaping and splitting on their own)
+m.liveTick = liveTick
+m.LIVE = LIVE
 
 return m

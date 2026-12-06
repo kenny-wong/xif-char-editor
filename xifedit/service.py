@@ -1,10 +1,11 @@
 """What the web page asks for: lists, a character's state, previews and writes."""
 import ctypes
+import os
 import struct
 import threading
 import time
 
-from . import appsettings, clientnames, i18n, ingame, itemart, itemtimes
+from . import appsettings, clientnames, i18n, ingame, itemart, itemtimes, live
 from . import rules as R
 from .character import (Catalog, Character, Editor, EditError, EQUIP_SLOTS_JA, face_label, item_type, locker_text,
                         mission_steps, vana_now, write)
@@ -38,6 +39,7 @@ class Service:
         # Japanese game names come from the player's own FFXI client (read on first use)
         i18n.use_client(clientnames.ClientNames(cfg.get("ffxi_client_dir") or ""))
         i18n.set_lang(lang or appsettings.get("lang") or system_lang())
+        self.live = live.Live(cfg.get("server_dir") or os.path.join(kit, "server"))   # changes in the running world
         self.art = itemart.ItemArt(cfg.get("ffxi_client_dir") or "")      # item icons and help texts, from the client
         self.times = itemtimes.ItemTimes(itemtimes.path_for(kit))         # when items came into the bags
         self._tracking = None
@@ -81,6 +83,62 @@ class Service:
         for cid, items in bags.items():
             self.times.update(cid, items)
         return len(bags)
+
+    # -- changes made at once in the running world (live.py and the in-game editor's server half) --
+    def live_state(self, conn, charid):
+        """How a removal reaches this character now: {"mode": "stopped"} (the world is stopped: queue and Apply as
+        usual), "live" (it is logged in and the world's server half takes it at once), or "offline" / "noaddon" with
+        why it can't be done while the world runs."""
+        if not map_server_running():
+            return {"mode": "stopped"}
+        cur = conn.cursor()
+        try:
+            cur.execute("SELECT 1 FROM accounts_sessions WHERE charid = ?", (int(charid),))
+            online = cur.fetchone() is not None
+        except Exception:
+            online = False
+        conn.rollback()
+        version = self.live.alive()
+        if version is None:
+            return {"mode": "noaddon", "why": i18n.L(
+                "The world is running. To remove items while you play, the world needs the in-game editor's server half, "
+                "2.4.0 or later: install or update it on the In-game add-on tab, then STOP and PLAY the world. "
+                "Or STOP the world and apply the changes as usual.",
+                "ワールドが起動中です。プレイ中にアイテムを削除するには、ワールドにゲーム内エディターのサーバー側（2.4.0 以降）が"
+                "必要です。「ゲーム内アドオン」タブでインストールまたは更新し、ワールドを STOP してから PLAY してください。"
+                "または、ワールドを STOP してから、いつもどおり書き込んでください。")}
+        if not online:
+            return {"mode": "offline", "why": i18n.L(
+                "The world is running and this character isn't logged in. Log in with it to remove items at once, or STOP "
+                "the world and apply the changes as usual.",
+                "ワールドが起動中で、このキャラクターはログインしていません。ログインすれば、すぐに削除できます。"
+                "または、ワールドを STOP してから、いつもどおり書き込んでください。")}
+        return {"mode": "live", "version": version}
+
+    def live_remove(self, charid, items):
+        """Removes items ([{bag, slot, item}]) from a logged-in character at once, through the world's server half.
+        A backup comes first, as for Apply. Returns {"results": [{bag, slot, item, kind, text}], "backup"}."""
+        picked = [(int(i["bag"]), int(i["slot"]), int(i["item"])) for i in (items or [])][:400]
+        if not picked:
+            raise EditorError(i18n.L("Pick the items to remove.", "削除するアイテムを選んでください。"))
+        with self.lock:
+            conn = self._conn()
+            try:
+                state = self.live_state(conn, charid)
+                if state["mode"] != "live":
+                    raise EditorError(state.get("why") or i18n.L("The world is stopped: apply the changes as usual.",
+                                                                 "ワールドは停止中です。いつもどおり書き込んでください。"))
+                c = Character.load(conn, charid)
+                backup = self.db.backup(conn, c.charid, c.name)
+            finally:
+                conn.close()
+            answers = self.live.send(charid, i18n.lang(), [("remove", list(p)) for p in picked])
+        late = i18n.L("No answer from the world yet: it may still happen. Look again in a moment.",
+                      "ワールドからまだ返事がありません。このあと反映されるかもしれません。少ししてから確認してください。")
+        return {"backup": backup, "results": [
+            {"bag": b, "slot": s, "item": it, "kind": kind,
+             "text": late if kind == "timeout" else live.detokenize(text, R.item_name)}
+            for (b, s, it), (kind, text) in zip(picked, answers)]}
 
     # -- items as the game shows them --
     def icon(self, item_id):
@@ -394,7 +452,7 @@ class Service:
                           "used": sum(1 for (l, s) in c.items if l == loc) + (1 if loc == 0 else 0),
                           "items": [bag_item(l, s, r) for (l, s), r in sorted(c.items.items()) if l == loc]}
                          for loc in R.CONTAINERS if c.bag_sizes.get(loc, 0) > 0],
-                "items_since": since, "item_icons": self.art.available(),
+                "items_since": since, "item_icons": self.art.available(), "live": self.live_state(conn, c.charid),
                 "delivery": [{"box": d["box"], "slot": d["slot"], "item": d["item"], "qty": d["qty"], "sender": d["sender"],
                               "name": i18n.L("Gil", "ギル") if d["item"] == R.GIL_ITEM else names.get(d["item"], str(d["item"])),
                               "waiting": d["box"] == R.DELIVERY_IN and incoming.index(d["slot"]) >= R.DELIVERY_SHOWN,

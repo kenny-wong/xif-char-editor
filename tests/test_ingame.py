@@ -427,6 +427,49 @@ class ServerModuleTests(unittest.TestCase):
         self.assertIn("equipped: take it off first", self.run_cmd("remove 5 3 4112", player=p)[0])
         self.assertIsNone(p.deleted)
 
+    def test_live_requests_from_the_desktop_app(self):
+        """While the world runs, the app's requests (log/xifedit-live-in.txt) go through the same remove, for a
+        character who is logged in; the answers land in log/xifedit-live-out.txt and a heartbeat in xifedit-live.txt."""
+        p = self.player()
+        p.stored["0:4"] = self.lua.table_from({"id": 4112, "qty": 2})
+        g = self.lua.globals()
+        g.live_player = p
+        self.lua.execute("""
+            files = {}
+            function fake_open(path, mode)
+                if mode == 'r' then
+                    if files[path] == nil then return nil end
+                    local text = files[path]
+                    return { read = function() return text end, close = function() end }
+                end
+                if mode == 'w' then files[path] = '' end
+                return { write = function(_, s) files[path] = (files[path] or '') .. s end, close = function() end }
+            end
+            function fake_remove(path) files[path] = nil end
+            function fake_find(id) if id == 21828 then return live_player end return nil end
+        """)
+        live = self.module.LIVE
+        tick = lambda: self.module.liveTick(g.fake_open, g.fake_remove, g.fake_find)  # noqa: E731
+        tick()
+        self.assertTrue(str(g.files[live.alive]).startswith(SERVER_VERSION + " "), "the heartbeat")
+        self.assertIsNone(g.files[live.output], "no requests: no answers")
+        g.files[live.input] = ("7-1 21828 en remove 0 4 4112\n7-2 21828 en remove 0 9 4096\n"
+                               "7-3 99 en remove 0 4 4112\n7-4 21828 en dance\n")
+        tick()
+        self.assertIsNone(g.files[live.input], "the request file is taken")
+        answers = str(g.files[live.output]).splitlines()
+        self.assertEqual(answers[0], "7-1|ok|2 x potion removed from the inventory.")
+        self.assertTrue(answers[1].startswith("7-2|error|That item is no longer in that slot"))
+        self.assertTrue(answers[2].startswith("7-3|offline|"), "a character who isn't logged in")
+        self.assertTrue(answers[3].startswith("7-4|error|Unknown request"), "only removals")
+        self.assertEqual(list(p.deleted.values()), [4112, 2, 0])
+        g.files[live.input] = "8-1 21828 ja remove 0 4 4112\n"
+        g.coop_file = "return { hosting = true, world = 'w' }"                 # hosting co-op: refused as in game
+        p.deleted = None
+        tick()
+        self.assertTrue(str(g.files[live.output]).splitlines()[-1].startswith("8-1|error|"))
+        self.assertIsNone(p.deleted)
+
     def test_unlock_a_job_as_its_quest_would(self):
         p = self.player()
         said = self.run_cmd("unlock PLD", player=p)                       # the highest job is 37: past 30

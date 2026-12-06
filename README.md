@@ -12,6 +12,10 @@ It also comes as a window **inside the game**: an Ashita add-on that edits your 
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
 
+**New in 2.4.0**
+- **Bags is its own tab**, one bag at a time, with every item of the bag on one screen (up to 80): compact tiles, as many columns as the window needs. The Pending changes column steps aside on this tab while nothing is queued.
+- **Remove items while you play.** With the world running and the character logged in, removals happen in the game at once (within about 3 seconds), after a yes and a backup. This needs the in-game editor's server half 2.4.0 (In-game add-on tab › Update, then STOP and PLAY the world once). The server takes the request from the editor through a file in its own `log` folder and removes the item the same way the in-game editor does, with the same checks (equipped items are refused). With the world stopped, removals queue up as before. While playing, the tab refreshes every 15 seconds.
+
 **New in 2.3.0**
 - **Bags show items the way the game does.** Each item has its icon from the game, and pointing at an item shows what the game's item window shows: slot, races, its text (stats for gear), level and jobs, plus where it is and whether it's equipped.
 - **Pick several items and remove them together.** Click items (Shift+click picks every item in between), or tick **all** for a bag, then **Remove picked**.
@@ -74,7 +78,8 @@ The in-game add-on speaks Japanese too: see [its README](ingame/README.md#japane
 | Skills | Combat and magic skills up to what the character's jobs allow, one by one or all at once. Quest weapon skills. Craft levels and guild ranks. |
 | Missions | How far the nation's story, Rise of the Zilart and Treasures of Aht Urhgan are done, with the nation rank and titles they give. |
 | Merits | Merit upgrades and unspent merit points. |
-| Items & Points | Give items to any bag from an item browser: the auction house's categories (gear it doesn't sell is filed by its weapon skill or slot), search by name, filters for job, level, Rare, Ex and what can be given, sorted by name or level. The bags, with each item's game icon and item window, sorted by bag order, name, time got, type, level or quantity; remove items one by one or several at once. Set gil. The delivery box: see what waits there, take things out, or send items and gil by mail. Conquest points, Imperial Standing, assault points, Zeni and guild points. |
+| Items & Points | Give items to any bag from an item browser: the auction house's categories (gear it doesn't sell is filed by its weapon skill or slot), search by name, filters for job, level, Rare, Ex and what can be given, sorted by name or level. Set gil. The delivery box: see what waits there, take things out, or send items and gil by mail. Conquest points, Imperial Standing, assault points, Zeni and guild points. |
+| Bags | One bag at a time, every item on one screen, with its game icon and item window; sorted by bag order, name, time got, type, level or quantity. Remove items one by one or several at once: queued while the world is stopped, at once in the game while you play. |
 | Fame | San d'Oria, Bastok, Windurst and Norg fame levels. |
 | Quests | Any quest of the world's era: not started, in progress or complete. |
 | Key Items, Titles | Give or take key items, sorted into categories (maps, claim slips, each mission and quest line…). Earn titles and choose the one shown. |
@@ -235,6 +240,7 @@ The in-game editor's tests need no database: they run its Lua files in LuaJIT th
 - `xifedit\db.py`: the database login (from the launcher's `config.json`), safety checks, starting and stopping the database, backups (with the launcher's own code).
 - `xifedit\service.py`, `xifedit\server.py`, `xifedit\static\`: the page and its JSON API. Requests that change things need the page's own token.
 - `xifedit\i18n.py`: the two languages. Every text is written in both, `L(en, ja)`, where it is used. The Japanese game names come from `xifedit\clientnames.py`, which reads the client's string tables (`d_msg`) and item files.
+- `xifedit\live.py`: removals while the world runs, handed to the in-game editor's server half through files in the server's `log` folder.
 - `xifedit\itemart.py`: item icons and the item window's text, read from the client's item files.
 - `xifedit\itemtimes.py`: when items came into the bags, noted while the editor runs (`%LOCALAPPDATA%\XIForeverCharEditor\item-times-<world>.json`).
 - `xifedit\ingame.py`: the In-game add-on tab's installer (copies the two files, adds or takes out the startup line).

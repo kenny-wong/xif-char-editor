@@ -118,6 +118,7 @@ def make_handler(service, token, port, updater=None):
                 "/api/plan": lambda: service.plan(int(body["charid"]), body.get("requests") or [], body.get("options")),
                 "/api/apply": lambda: service.apply(int(body["charid"]), body.get("requests") or [], body.get("options")),
                 "/api/restore": lambda: service.restore(int(body["charid"]), str(body["file"])),
+                "/api/live-remove": lambda: service.live_remove(int(body["charid"]), body.get("items") or []),
                 "/api/start-db": lambda: service.start_db(),
                 "/api/stop-db": lambda: service.stop_db(),
                 "/api/lang": lambda: service.set_lang(str(body.get("lang"))),
