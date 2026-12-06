@@ -12,6 +12,9 @@ It also comes as a window **inside the game**: an Ashita add-on that edits your 
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
 
+**New in 2.2.0**
+- **The in-game editor in Japanese too.** `/xifedit lang ja` or the 日本語 button in its window; it starts in the language you chose in the app. Game names come from your client, and the window uses a Japanese font from Windows (Meiryo, Yu Gothic or MS Gothic). See [In the game](ingame/README.md#japanese).
+
 **New in 2.1.0**
 - **Japanese (日本語).** Switch the whole editor to Japanese with the buttons at the top. Game names (jobs, items, spells, key items, titles, quests, missions, merits, places) are the Japanese game's own, read from your FFXI client; quests and key items also show the client's Japanese summary when you point at them. Item search finds Japanese names in hiragana or katakana. See [日本語版](README.ja.md).
 
@@ -50,7 +53,7 @@ The **English / 日本語** buttons at the top switch the editor's language; it 
 
 The Japanese version is written for Japanese players, in the Japanese game's own words (サポートジョブ, 限界突破, だいじなもの, かばん…), not translated word for word. Game names come from the FFXI client in your XI: Forever Offline folder (the launcher's `ffxi_client_dir`): the client carries every name in both languages, so nothing from the game is copied into the editor. A name the client doesn't have stays in English. Without the client, game names stay in English.
 
-The in-game add-on is in English for now.
+The in-game add-on speaks Japanese too: see [its README](ingame/README.md#japanese).
 
 ## What you can change
 

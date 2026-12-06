@@ -19,6 +19,14 @@ The window is laid out like the desktop app: tabs on the left, the tab in the mi
 
 The window reads the world's own lists from the `server` folder next to Ashita (items, spells, quests, key items, titles), so names match the world you play.
 
+## Japanese
+
+The window speaks Japanese too: press **日本語** in its header, or type `/xifedit lang ja` (`/xifedit lang en` goes back). It remembers the choice; the first time, it follows the language picked in the desktop app.
+
+- Game names (items, spells, key items, titles, quests, missions, weapon skills, places) are the Japanese game's own, read from your client through Ashita. A name the client doesn't have stays in English.
+- The window draws Japanese with a font from Windows (Meiryo, else Yu Gothic, else MS Gothic). Ashita's own font has no Japanese, so without one of these Japanese can't be picked.
+- The world's answers (what each change did, refusals) come in Japanese too.
+
 ## What only the desktop app does
 
 Some changes can't be made while the character is logged in, so the in-game editor leaves them to the [desktop app](../README.md). Make these with the character logged out, and with the world stopped (STOP in the launcher), since the app doesn't write while the world runs:

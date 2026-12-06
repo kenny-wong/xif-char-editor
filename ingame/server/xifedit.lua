@@ -20,17 +20,137 @@ require('modules/module_utils')
 
 local m = {} -- (a plain table: this file overrides nothing)
 
-local VERSION = '2.1.0'
+local VERSION = '2.2.0'
 local PREFIX = 'xifedit:'
 local COOP_CONFIG = 'modules/custom/lua/coop_config.lua'     -- written by the launcher at every PLAY
 
 local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG',
                'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 
+-- ---------------------------------------------------------------------------------------------- languages
+-- Each player picks English or Japanese ("!xifedit lang ja|en", sent by the add-on). The language of the player
+-- being answered is set at the start of every command (cur), and L(en, ja) picks the text for it: both texts are
+-- written out in full where they are used. Machine-readable lines (state, lists) are never translated.
+local langs = {}                      -- player id -> 'ja' (absent: 'en'); kept while the world runs
+local cur = 'en'
+
+local function langOf(player)
+    local ok, id = pcall(function() return player:getID() end)
+    return ok and langs[id] or 'en'
+end
+
+local function L(en, ja)
+    if cur == 'ja' then
+        return ja
+    end
+
+    return en
+end
+
+-- In Japanese, a game name is a token the add-on swaps for the name in the player's own client:
+-- {kind:args|fallback}, the fallback being the English name (shown when the client has none). In English the
+-- plain name, exactly as before.
+local function tok(kind, args, en)
+    if cur ~= 'ja' then
+        return en
+    end
+
+    return '{' .. kind .. ':' .. args .. '|' .. (tostring(en or ''):gsub('[|{}%%]', '')) .. '}'
+end
+
+-- a name in Japanese brackets, as Japanese quotes a name: 「...」
+local function q(name)
+    return '「' .. name .. '」'
+end
+
+-- the words the Japanese game uses (xifedit/i18n.py), by job id
+local JOB_NAMES_JA = { '戦士', 'モンク', '白魔道士', '黒魔道士', '赤魔道士', 'シーフ', 'ナイト', '暗黒騎士', '獣使い',
+                       '吟遊詩人', '狩人', '侍', '忍者', '竜騎士', '召喚士', '青魔道士', 'コルセア', 'からくり士', '踊り子',
+                       '学者', '風水士', '魔導剣士' }
+local JOB_SHORT_JA = { '戦', 'モ', '白', '黒', '赤', 'シ', 'ナ', '暗', '獣', '詩', '狩', '侍', '忍', '竜', '召', '青',
+                       'コ', 'か', '踊', '学', '風', '剣' }
+local NATIONS_JA = { [0] = 'サンドリア', [1] = 'バストゥーク', [2] = 'ウィンダス' }
+
+-- a job in a Japanese sentence (ナイト), and short (ナ) where a list is compact
+local function jobJa(job)
+    return JOB_NAMES_JA[job] or JOBS[job] or '-'
+end
+
+local function jobShortJa(job)
+    return JOB_SHORT_JA[job] or JOBS[job] or '-'
+end
+
 -- The game shows only the first 150 characters of a chat line: a longer answer goes on in "more|" lines, split
 -- between words, and the add-on joins them up again.
 local LINE_MAX = 140
+
+-- Japanese goes over the chat as ASCII: every byte from 0x80 up, and '%', as %XX. The pieces a line may not be cut
+-- inside: a {token}, a whole UTF-8 character, an ASCII character. Each comes back escaped.
+local function escape(s)
+    return (s:gsub('[%%\128-\255]', function(c) return string.format('%%%02X', c:byte()) end))
+end
+
+local function pieces(text)
+    local out, i, n = {}, 1, #text
+    while i <= n do
+        local c, j = text:byte(i), i
+        if c == 123 then                                     -- '{': a whole token stays together
+            local close = text:find('}', i, true)
+            if close and text:sub(i, close):match('^{%a+:[^{}|]*|[^{}|]*}$') then
+                j = close
+            end
+        elseif c >= 0xF0 then
+            j = i + 3
+        elseif c >= 0xE0 then
+            j = i + 2
+        elseif c >= 0xC0 then
+            j = i + 1
+        end
+
+        j = math.min(j, n)
+        out[#out + 1] = escape(text:sub(i, j))
+        i = j + 1
+    end
+
+    return out
+end
+
+-- Japanese lines: cut at the last space when it is in the second half of the room, else at the last piece that
+-- fits. Nothing is dropped: a space at a cut starts the next line as %20, so the add-on joins the lines as they are.
+local function lineJa(player, text)
+    local parts, k, lead = pieces(text), 1, ''
+    if #parts == 0 then
+        parts[1] = ''
+    end
+
+    repeat
+        local room = LINE_MAX - #PREFIX - #lead
+        local size, last, space = 0, k - 1, nil
+        while last < #parts and size + #parts[last + 1] <= room do
+            last = last + 1
+            size = size + #parts[last]
+            if parts[last] == ' ' and last > k and size - 1 >= room / 2 then
+                space = last
+            end
+        end
+
+        if last < k then
+            last = k                                         -- a piece wider than a line goes alone
+        elseif last < #parts and space then
+            last = space - 1
+            parts[space] = '%20'
+        end
+
+        player:printToPlayer(PREFIX .. lead .. table.concat(parts, '', k, last), xi.msg.channel.SYSTEM_3)
+        k, lead = last + 1, 'more|'
+    until k > #parts
+end
+
 local function line(player, text)
+    if langOf(player) == 'ja' then
+        return lineJa(player, text)
+    end
+
     local lead = ''
     repeat
         local room = LINE_MAX - #PREFIX - #lead
@@ -81,22 +201,26 @@ end
 -- why this player may not use the editor (nil = may)
 local function refusal(player, load)
     if player:getObjType() ~= xi.objType.PC then
-        return 'notpc', 'Only a player character can use the character editor.'
+        return 'notpc', L('Only a player character can use the character editor.',
+            'キャラクターエディターはプレイヤーキャラクターだけが使えます。')
     end
 
     local state = worldState(load)
     if state == nil or not hasCoopScript() then
-        return 'notxifo', 'The character editor works only in an XI: Forever Offline world started from its launcher, ' ..
-            'on this PC.'
+        return 'notxifo', L('The character editor works only in an XI: Forever Offline world started from its launcher, ' ..
+            'on this PC.', 'キャラクターエディターは、このPCでXI: Forever Offlineのランチャーから起動したワールドでのみ使えます。')
     end
 
     if isVisitor(player) then
-        return 'visitor', 'Visitors from another world cannot use the character editor here.'
+        return 'visitor', L('Visitors from another world cannot use the character editor here.',
+            'ほかのワールドから来た訪問者は、ここではキャラクターエディターを使えません。')
     end
 
     if state ~= 'private' then
-        return 'hosting', 'This world is open to co-op visitors: the character editor works only while it is private ' ..
-            '(turn hosting off on the launcher\'s CO-OP page, then PLAY again).'
+        return 'hosting', L('This world is open to co-op visitors: the character editor works only while it is private ' ..
+            '(turn hosting off on the launcher\'s CO-OP page, then PLAY again).',
+            'このワールドは協力プレイの訪問者を受け入れています。キャラクターエディターはワールドが非公開のときだけ使えます' ..
+            '（ランチャーのCO-OPページでホストをオフにしてから、もう一度PLAYしてください）。')
     end
 
     return nil
@@ -140,6 +264,35 @@ local function capSteps()
     end
 
     return steps
+end
+
+local function pretty(name)
+    local words = {}
+    for w in tostring(name):gsub('_', ' '):gmatch('%S+') do
+        if w:match('^[ivx]+$') then
+            words[#words + 1] = w:upper()
+        else
+            words[#words + 1] = w:sub(1, 1):upper() .. w:sub(2)
+        end
+    end
+
+    return table.concat(words, ' ')
+end
+
+-- name tokens for a quest (its log 0..10 and id) and a weapon skill (by its xi.weaponskill name, the id the client's
+-- names go by); without an id, the English name
+local function questTok(log, id, name)
+    return tok('q', log .. ':' .. id, pretty(tostring(name):lower()))
+end
+
+local function wsTok(name)
+    local id = xi.weaponskill and xi.weaponskill[name]
+    local en = pretty(tostring(name):lower())
+    if type(id) ~= 'number' then
+        return en
+    end
+
+    return tok('ws', id, en)
 end
 
 local function comma(n)
@@ -193,7 +346,8 @@ local function raiseCap(player, target)
     end
 
     player:setLevelCap(target)
-    return #flagged > 0 and (' (Limit Break quests done: ' .. #flagged .. ')') or ''
+    return #flagged > 0 and L(' (Limit Break quests done: ' .. #flagged .. ')', '（限界突破クエスト' .. #flagged .. '件を完了）')
+        or ''
 end
 
 local function lowerCap(player, target)
@@ -225,8 +379,13 @@ local edits = {}
 local bypassing = false
 local NEED = {}                       -- the marker an edit returns as its third value for such a refusal
 
+-- what a "need|" refusal ends with
+local function bypassHint()
+    return L(' Bypass the requirement to do it anyway.', '「条件を無視」で実行することもできます。')
+end
+
 local function need(text)
-    return nil, text .. ' Bypass the requirement to do it anyway.', NEED
+    return nil, text .. bypassHint(), NEED
 end
 
 -- ---------------------------------------------------------------------------------------------- jobs
@@ -330,22 +489,26 @@ local function unlockJob(player, job, why)
 
     local need = setting('ADVANCED_JOB_LEVEL', 30)
     if topLevelExcept(player, job) < need and not bypassing then
-        return nil, 'Unlocking ' .. JOBS[job] .. ' needs another job at level ' .. need .. ' first (its quest can\'t ' ..
-            'be started before then).', NEED
+        return nil, L('Unlocking ' .. JOBS[job] .. ' needs another job at level ' .. need .. ' first (its quest can\'t ' ..
+            'be started before then).', jobJa(job) .. 'を取得するには、先にほかのジョブをレベル' .. need .. 'にする必要が' ..
+            'あります（それまでは取得クエストを始められません）。'), NEED
     end
 
     player:unlockJob(job)
-    local did = { JOBS[job] .. ' unlocked' .. (why or '') .. '.' }
+    local did = { L(JOBS[job] .. ' unlocked' .. (why or '') .. '.', jobJa(job) .. 'を取得' .. (why or '') .. '。') }
     local u = JOB_UNLOCK[job]
     if u then
         if flagQuest(player, u[1], u[2]) then
-            did[#did + 1] = 'Its quest flagged complete.'
+            local id = xi.quest.id[u[1]][u[2]]
+            did[#did + 1] = L('Its quest flagged complete.',
+                '取得クエスト' .. q(tok('q', LOG_ID[u[1]] .. ':' .. id, pretty(u[2]:lower()))) .. 'を完了にしました。')
         end
 
         local ki = xi.keyItem and xi.keyItem[u[3]]
         if ki and not player:hasKeyItem(ki) then
             player:addKeyItem(ki)
-            did[#did + 1] = 'Its gesture key item given.'
+            did[#did + 1] = L('Its gesture key item given.',
+                'だいじなもの' .. q(tok('ki', ki, pretty(u[3]:lower()))) .. 'を入手しました。')
         end
 
         local title = xi.title and xi.title[u[4]]
@@ -356,7 +519,7 @@ local function unlockJob(player, job, why)
         local spell = u[5] and xi.magic and xi.magic.spell and xi.magic.spell[u[5]]
         if spell and not player:hasSpell(spell) then
             player:addSpell(spell)
-            did[#did + 1] = 'Carbuncle learned.'
+            did[#did + 1] = L('Carbuncle learned.', '魔法' .. q(tok('sp', spell, 'Carbuncle')) .. 'を習得しました。')
         end
     end
 
@@ -370,23 +533,24 @@ local function unlockSubjob(player)
 
     local need = setting('SUBJOB_QUEST_LEVEL', 18)
     if highestJobLevel(player) < need and not bypassing then
-        return nil, 'The support job quest needs a job at level ' .. need .. ' first.', NEED
+        return nil, L('The support job quest needs a job at level ' .. need .. ' first.',
+            'サポートジョブのクエストには、先にレベル' .. need .. 'のジョブが必要です。'), NEED
     end
 
     player:unlockJob(0)
     local quest = player:getNation() == 2 and SUBJOB_QUESTS[2] or SUBJOB_QUESTS[1]
     flagQuest(player, quest[1], quest[2])
-    return { 'Support jobs unlocked.' }
+    return { L('Support jobs unlocked.', 'サポートジョブを取得しました。') }
 end
 
 local function checkJob(word)
     local job = jobId(word)
     if job == nil then
-        return nil, 'Unknown job ' .. tostring(word) .. '.'
+        return nil, L('Unknown job ' .. tostring(word) .. '.', '不明なジョブです：' .. tostring(word))
     end
 
     if not jobInEra(job) then
-        return nil, JOBS[job] .. " is not in this world's era."
+        return nil, L(JOBS[job] .. " is not in this world's era.", jobJa(job) .. 'はこのワールドの時代設定にはありません。')
     end
 
     return job
@@ -394,18 +558,19 @@ end
 
 local function notBusy(player)
     if player:isEngaged() then
-        return 'Not in the middle of a fight.'
+        return L('Not in the middle of a fight.', '戦闘中はできません。')
     end
 
     if levelsAreSynced(player) then
-        return 'Not while your level is synced or restricted.'
+        return L('Not while your level is synced or restricted.', 'レベルシンクやレベル制限の間はできません。')
     end
 
     return nil
 end
 
+-- sentences joined: with a space in English, as they are in Japanese (each ends with 。)
 local function finish(did)
-    return table.concat(did, ' ')
+    return table.concat(did, L(' ', ''))
 end
 
 function edits.unlock(player, word)
@@ -415,16 +580,17 @@ function edits.unlock(player, word)
     end
 
     if job <= 6 then
-        return JOBS[job] .. ' is a starting job: every character has it.'
+        return L(JOBS[job] .. ' is a starting job: every character has it.',
+            jobJa(job) .. 'は基本ジョブです（どのキャラクターも取得しています）。')
     end
 
     if hasJob(player, job) then
-        return JOBS[job] .. ' is already unlocked.'
+        return L(JOBS[job] .. ' is already unlocked.', jobJa(job) .. 'はすでに取得しています。')
     end
 
     local did, why, mark = unlockJob(player, job)
     if not did then
-        return nil, why .. (mark and ' Bypass the requirement to do it anyway.' or ''), mark
+        return nil, why .. (mark and bypassHint() or ''), mark
     end
 
     return finish(did)
@@ -432,12 +598,12 @@ end
 
 function edits.subjob(player)
     if subjobUnlocked(player) then
-        return 'Support jobs are already unlocked.'
+        return L('Support jobs are already unlocked.', 'サポートジョブはすでに取得しています。')
     end
 
     local did, why, mark = unlockSubjob(player)
     if not did then
-        return nil, why .. ' Bypass the requirement to do it anyway.', mark
+        return nil, why .. bypassHint(), mark
     end
 
     return finish(did)
@@ -455,18 +621,20 @@ function edits.main(player, word)
     end
 
     if job == player:getMainJob() then
-        return JOBS[job] .. ' is already the main job.'
+        return L(JOBS[job] .. ' is already the main job.', jobJa(job) .. 'はすでにメインジョブです。')
     end
 
-    local did, why, mark = unlockJob(player, job, ' (to make it the main job)')
+    local did, why, mark = unlockJob(player, job, L(' (to make it the main job)', '（メインジョブにするため）'))
     if not did then
-        return nil, why .. (mark and ' Bypass the requirement to do it anyway.' or ''), mark
+        return nil, why .. (mark and bypassHint() or ''), mark
     end
 
-    local old = JOBS[player:getMainJob()] or '-'
+    local oldId = player:getMainJob()
+    local old = JOBS[oldId] or '-'
     if player:getSubJob() == job then
         player:changesJob(0)
-        did[#did + 1] = 'Support job cleared (it was the new main job).'
+        did[#did + 1] = L('Support job cleared (it was the new main job).',
+            'サポートジョブを外しました（新しいメインジョブだったため）。')
     end
 
     if job == 18 and xi.petType and xi.petName and player:getAutomatonName() == '' then
@@ -482,7 +650,8 @@ function edits.main(player, word)
         player:setLevel(1)
     end
 
-    table.insert(did, 1, 'Main job ' .. old .. ' -> ' .. JOBS[job] .. '.')
+    table.insert(did, 1, L('Main job ' .. old .. ' -> ' .. JOBS[job] .. '.',
+        'メインジョブ ' .. jobJa(oldId) .. ' → ' .. jobJa(job) .. '。'))
     return finish(did)
 end
 
@@ -495,12 +664,13 @@ function edits.sub(player, word)
     local w = string.lower(tostring(word or ''))
     if w == '' or w == 'none' or w == '-' or w == '0' then
         if player:getSubJob() == 0 then
-            return 'There is no support job.'
+            return L('There is no support job.', 'サポートジョブはありません。')
         end
 
-        local old = JOBS[player:getSubJob()]
+        local oldId = player:getSubJob()
+        local old = JOBS[oldId]
         player:changesJob(0)
-        return 'Support job ' .. tostring(old) .. ' removed.'
+        return L('Support job ' .. tostring(old) .. ' removed.', 'サポートジョブ（' .. jobJa(oldId) .. '）を外しました。')
     end
 
     local job, err = checkJob(word)
@@ -509,30 +679,32 @@ function edits.sub(player, word)
     end
 
     if job == player:getMainJob() then
-        return nil, "The support job can't be the main job."
+        return nil, L("The support job can't be the main job.", 'メインジョブと同じジョブはサポートジョブにできません。')
     end
 
     if job == player:getSubJob() then
-        return JOBS[job] .. ' is already the support job.'
+        return L(JOBS[job] .. ' is already the support job.', jobJa(job) .. 'はすでにサポートジョブです。')
     end
 
     local did, why, mark = unlockSubjob(player)
     if not did then
-        return nil, why .. ' Bypass the requirement to do it anyway.', mark
+        return nil, why .. bypassHint(), mark
     end
 
-    local more, why2, mark2 = unlockJob(player, job, ' (to use it as support job)')
+    local more, why2, mark2 = unlockJob(player, job, L(' (to use it as support job)', '（サポートジョブにするため）'))
     if not more then
-        return nil, why2 .. (mark2 and ' Bypass the requirement to do it anyway.' or ''), mark2
+        return nil, why2 .. (mark2 and bypassHint() or ''), mark2
     end
 
     for _, d in ipairs(more) do
         did[#did + 1] = d
     end
 
-    local old = JOBS[player:getSubJob()] or '-'
+    local oldId = player:getSubJob()
+    local old = JOBS[oldId] or '-'
     player:changesJob(job)
-    table.insert(did, 1, 'Support job ' .. old .. ' -> ' .. JOBS[job] .. '.')
+    table.insert(did, 1, L('Support job ' .. old .. ' -> ' .. JOBS[job] .. '.',
+        'サポートジョブ ' .. jobJa(oldId) .. ' → ' .. jobJa(job) .. '。'))
     return finish(did)
 end
 
@@ -581,13 +753,15 @@ end
 -- The bags (xi.inv). The server's Lua can only add an item to the inventory: for another bag the add-on then moves it
 -- there the way the game's own menu does (the client's item-move request), so the game's rules for that bag apply.
 local BAGS = {
-    [0] = { name = 'inventory' }, [1] = { name = 'Mog Safe', home = true },
-    [2] = { name = 'Storage', home = true, furniture = true }, [4] = { name = 'Mog Locker', home = true },
-    [5] = { name = 'Mog Satchel' }, [6] = { name = 'Mog Sack' }, [7] = { name = 'Mog Case' },
-    [8] = { name = 'Mog Wardrobe', gear = true }, [9] = { name = 'Mog Safe 2', home = true },
+    [0] = { name = 'inventory', ja = 'かばん' }, [1] = { name = 'Mog Safe', ja = 'モグ金庫', home = true },
+    [2] = { name = 'Storage', ja = '収納家具', home = true, furniture = true },
+    [4] = { name = 'Mog Locker', ja = 'モグロッカー', home = true },
+    [5] = { name = 'Mog Satchel', ja = 'モグサッチェル' }, [6] = { name = 'Mog Sack', ja = 'モグサック' },
+    [7] = { name = 'Mog Case', ja = 'モグケース' }, [8] = { name = 'Mog Wardrobe', ja = 'モグワードローブ', gear = true },
+    [9] = { name = 'Mog Safe 2', ja = 'モグ金庫2', home = true },
 }
 for n = 2, 8 do
-    BAGS[8 + n] = { name = 'Mog Wardrobe ' .. n, gear = true }
+    BAGS[8 + n] = { name = 'Mog Wardrobe ' .. n, ja = 'モグワードローブ' .. n, gear = true }
 end
 
 local function bagSize(player, bag)
@@ -609,23 +783,24 @@ end
 local function bagRefusal(player, bag, item)
     local b = BAGS[bag]
     if b == nil then
-        return 'Pick one of your bags.'
+        return L('Pick one of your bags.', 'かばん類から選んでください。')
     end
 
     if bag ~= 0 and bagSize(player, bag) <= 0 then
-        return 'You have no ' .. b.name .. ' (it is not open for this character).'
+        return L('You have no ' .. b.name .. ' (it is not open for this character).',
+            b.ja .. 'がありません（このキャラクターではまだ使えません）。')
     end
 
     if b.home and not inMogHouse(player) then
-        return 'The ' .. b.name .. ' can only be reached in your Mog House.'
+        return L('The ' .. b.name .. ' can only be reached in your Mog House.', b.ja .. 'はモグハウスの中でしか使えません。')
     end
 
     if b.gear and item and item.type ~= '@WEAPON_TYPE' and item.type ~= '@EQUIPMENT_TYPE' then
-        return 'The ' .. b.name .. ' holds only equipment.'
+        return L('The ' .. b.name .. ' holds only equipment.', b.ja .. 'には装備品しか入れられません。')
     end
 
     if b.furniture and item and item.type ~= '@FURNISHING_TYPE' and item.type ~= '@FLOWERPOT_TYPE' then
-        return 'The ' .. b.name .. ' holds only furnishings.'
+        return L('The ' .. b.name .. ' holds only furnishings.', b.ja .. 'には調度品しか入れられません。')
     end
 
     return nil
@@ -636,40 +811,45 @@ end
 function edits.give(player, id, qty, bag)
     id, qty, bag = tonumber(id), tonumber(qty or 1), tonumber(bag or 0)
     if id == nil or id ~= math.floor(id) or id < 1 or id > 65535 then
-        return nil, 'Pick an item first.'
+        return nil, L('Pick an item first.', '先にアイテムを選んでください。')
     end
 
     if qty == nil or qty ~= math.floor(qty) or qty < 1 then
-        return nil, 'Give at least one.'
+        return nil, L('Give at least one.', '1個以上にしてください。')
     end
 
     local items = loadItems()
     if items == nil then
-        return nil, 'The server could not read its item list (' .. paths.items .. ').'
+        return nil, L('The server could not read its item list (' .. paths.items .. ').',
+            'サーバーがアイテム一覧（' .. paths.items .. '）を読めませんでした。')
     end
 
     local item = items[id]
     if item == nil then
-        return nil, 'Item ' .. id .. " is not in this world's item list."
+        return nil, L('Item ' .. id .. " is not in this world's item list.",
+            'アイテム ' .. id .. ' はこのワールドのアイテム一覧にありません。')
     end
 
     local name = item.name
+    local jaName = q(tok('it', id, name))
     if id == 65535 or item.type == '@CURRENCY_TYPE' then
-        return nil, name .. ' is currency: use the gil box.'
+        return nil, L(name .. ' is currency: use the gil box.', jaName .. 'は通貨です（ギルの欄で設定してください）。')
     end
 
     if item.type == '@LINKSHELL_TYPE' or hasFlag(item, 'FLAG_LINKSHELL') or (id >= 513 and id <= 515) then
-        return nil, 'Linkshells are made in the game.'
+        return nil, L('Linkshells are made in the game.', 'リンクシェルはゲーム内で作るものです。')
     end
 
     local level = itemLevel(id)
     if level > maxLevel() then
-        return nil, name .. ' is level ' .. level .. " gear, above this world's level cap (" .. maxLevel() .. ').'
+        return nil, L(name .. ' is level ' .. level .. " gear, above this world's level cap (" .. maxLevel() .. ').',
+            jaName .. 'はレベル' .. level .. 'の装備品で、このワールドのレベル上限（' .. maxLevel() .. '）を超えています。')
     end
 
     if hasFlag(item, 'FLAG_RARE') and (qty > 1 or player:hasItem(id)) and not bypassing then
-        return need(name .. ' is Rare: a character can hold only one' ..
-            (player:hasItem(id) and ', and you already have one.' or '.'))
+        return need(L(name .. ' is Rare: a character can hold only one' ..
+            (player:hasItem(id) and ', and you already have one.' or '.'),
+            jaName .. 'はRareアイテムなので、1つしか持てません' .. (player:hasItem(id) and '（すでに1つ持っています）。' or '。')))
     end
 
     local why = bagRefusal(player, bag, item)
@@ -680,15 +860,18 @@ function edits.give(player, id, qty, bag)
     local stack = math.max(1, item.stack or 1)
     local stacks, free = math.ceil(qty / stack), player:getFreeSlotsCount()
     if stacks > free then
-        return nil, string.format('Not enough room in the inventory: %d %s needed, %d free.%s', stacks,
-            stacks == 1 and 'slot' or 'slots', free, bag ~= 0 and ' (Items pass through it on the way to a bag.)' or '')
+        return nil, L(string.format('Not enough room in the inventory: %d %s needed, %d free.%s', stacks,
+            stacks == 1 and 'slot' or 'slots', free, bag ~= 0 and ' (Items pass through it on the way to a bag.)' or ''),
+            string.format('かばんの空きが足りません：%d枠必要で、空きは%d枠です。%s', stacks, free,
+                bag ~= 0 and '（ほかのかばんへも、かばんを通して入れます。）' or ''))
     end
 
     if bag ~= 0 then
         local bagRoom = bagFree(player, bag)
         if bagRoom and stacks > bagRoom then
-            return nil, string.format('Not enough room in the %s: %d %s needed, %d free.', BAGS[bag].name, stacks,
-                stacks == 1 and 'slot' or 'slots', bagRoom)
+            return nil, L(string.format('Not enough room in the %s: %d %s needed, %d free.', BAGS[bag].name, stacks,
+                stacks == 1 and 'slot' or 'slots', bagRoom),
+                string.format('%sの空きが足りません：%d枠必要で、空きは%d枠です。', BAGS[bag].ja, stacks, bagRoom))
         end
     end
 
@@ -711,21 +894,25 @@ function edits.give(player, id, qty, bag)
     end
 
     if given == 0 then
-        return nil, 'The server would not add ' .. name .. ' to the inventory.'
+        return nil, L('The server would not add ' .. name .. ' to the inventory.',
+            'サーバーが' .. jaName .. 'をかばんに入れられませんでした。')
     end
 
     local extra = nil
-    local said = string.format('%d x %s put in the inventory.', given, name)
+    local said = L(string.format('%d x %s put in the inventory.', given, name),
+        string.format('%s×%dをかばんに入れました。', jaName, given))
     if bag ~= 0 then
-        said = string.format('%d x %s put in the inventory, on its way to the %s.', given, name, BAGS[bag].name)
+        said = L(string.format('%d x %s put in the inventory, on its way to the %s.', given, name, BAGS[bag].name),
+            string.format('%s×%dをかばんに入れました（%sへ移します）。', jaName, given, BAGS[bag].ja))
         extra = { 'move|' .. bag .. '|' .. id .. '|' .. table.concat(slots, ',') }
     end
     if given < qty then
-        said = said .. ' The server stopped at ' .. given .. ' of ' .. qty .. '.'
+        said = said .. L(' The server stopped at ' .. given .. ' of ' .. qty .. '.',
+            'サーバーは' .. qty .. '個のうち' .. given .. '個で止まりました。')
     end
 
     if hasFlag(item, 'FLAG_EX') then
-        said = said .. " It is Ex: it can't be traded away again."
+        said = said .. L(" It is Ex: it can't be traded away again.", 'Exアイテムなので、ほかの人には渡せません。')
     end
 
     return said, nil, extra
@@ -735,7 +922,7 @@ end
 function edits.remove(player, bag, slot, id)
     bag, slot, id = tonumber(bag), tonumber(slot), tonumber(id)
     if bag == nil or BAGS[bag] == nil or slot == nil or id == nil then
-        return nil, 'Pick an item in one of your bags.'
+        return nil, L('Pick an item in one of your bags.', 'かばん類にあるアイテムを選んでください。')
     end
 
     local item = nil
@@ -749,7 +936,8 @@ function edits.remove(player, bag, slot, id)
 
     local okId, itemId = pcall(function() return item and item:getID() end)
     if not okId or itemId ~= id then
-        return nil, 'That item is no longer in that slot (it moved). Refresh and try again.'
+        return nil, L('That item is no longer in that slot (it moved). Refresh and try again.',
+            'そのアイテムはもうその場所にありません（移動しています）。表示を更新してから、もう一度試してください。')
     end
 
     for equipSlot = 0, 15 do
@@ -758,18 +946,20 @@ function edits.remove(player, bag, slot, id)
             return e ~= nil and e:getLocationID() == bag and e:getSlotID() == slot
         end)
         if okE and same then
-            return nil, 'It is equipped: take it off first.'
+            return nil, L('It is equipped: take it off first.', '装備中です：先に外してください。')
         end
     end
 
     local qty = item:getQuantity()
     local items = loadItems()
     local name = items and items[id] and items[id].name or ('item ' .. id)
+    local jaName = q(tok('it', id, name))
     if not player:delItem(id, qty, bag) then
-        return nil, 'The server would not remove ' .. name .. '.'
+        return nil, L('The server would not remove ' .. name .. '.', 'サーバーが' .. jaName .. 'を削除できませんでした。')
     end
 
-    return string.format('%d x %s removed from the %s.', qty, name, BAGS[bag].name)
+    return L(string.format('%d x %s removed from the %s.', qty, name, BAGS[bag].name),
+        string.format('%s×%dを%sから削除しました。', jaName, qty, BAGS[bag].ja))
 end
 
 
@@ -793,63 +983,74 @@ end
 -- "deliver <id> <quantity> from:<sender, spaces as _>": the item into the incoming delivery box, as mail
 function edits.deliver(player, id, qty, from)
     if tostring(id or ''):lower() == 'gil' or tonumber(id) == 65535 then
-        return nil, "Gil can't be mailed from in the game: set it in the gil box, or mail it with the desktop app."
+        return nil, L("Gil can't be mailed from in the game: set it in the gil box, or mail it with the desktop app.",
+            'ギルはゲーム内からは送れません：ギルの欄で設定するか、デスクトップアプリで送ってください。')
     end
 
     id, qty = tonumber(id), tonumber(qty or 1)
     if id == nil or id ~= math.floor(id) or id < 1 or id > 65535 then
-        return nil, 'Pick an item first.'
+        return nil, L('Pick an item first.', '先にアイテムを選んでください。')
     end
 
     if qty == nil or qty ~= math.floor(qty) or qty < 1 then
-        return nil, 'Send at least one.'
+        return nil, L('Send at least one.', '1個以上送ってください。')
     end
 
     local sender = senderName(tostring(from or ''):match('^from:(.*)$'))
     if sender == nil then
-        return nil, "A sender's name is 1-15 letters, digits, spaces, ' or -."
+        return nil, L("A sender's name is 1-15 letters, digits, spaces, ' or -.",
+            "差出人の名前は1〜15文字の英数字、スペース、' と - です。")
     end
 
     if type(SendItemToDeliveryBox) ~= 'function' then
-        return nil, "This map server can't post to the delivery box from Lua."
+        return nil, L("This map server can't post to the delivery box from Lua.",
+            'このマップサーバーはLuaからポストにアイテムを送れません。')
     end
 
     local items = loadItems()
     if items == nil then
-        return nil, 'The server could not read its item list (' .. paths.items .. ').'
+        return nil, L('The server could not read its item list (' .. paths.items .. ').',
+            'サーバーがアイテム一覧（' .. paths.items .. '）を読めませんでした。')
     end
 
     local item = items[id]
     if item == nil then
-        return nil, 'Item ' .. id .. " is not in this world's item list."
+        return nil, L('Item ' .. id .. " is not in this world's item list.",
+            'アイテム ' .. id .. ' はこのワールドのアイテム一覧にありません。')
     end
 
     local name = item.name
+    local jaName = q(tok('it', id, name))
     if item.type == '@CURRENCY_TYPE' then
-        return nil, name .. " can't be sent: it is a currency."
+        return nil, L(name .. " can't be sent: it is a currency.", jaName .. 'は通貨なので送れません。')
     end
 
     if item.type == '@LINKSHELL_TYPE' or hasFlag(item, 'FLAG_LINKSHELL') or (id >= 513 and id <= 515) then
-        return nil, name .. " can't be sent: linkshells are made in the game."
+        return nil, L(name .. " can't be sent: linkshells are made in the game.",
+            jaName .. 'は送れません：リンクシェルはゲーム内で作るものです。')
     end
 
     local level = itemLevel(id)
     if level > maxLevel() then
-        return nil, name .. " can't be sent: it is level " .. level .. " gear, above this world's level cap (" ..
-            maxLevel() .. ').'
+        return nil, L(name .. " can't be sent: it is level " .. level .. " gear, above this world's level cap (" ..
+            maxLevel() .. ').', jaName .. 'は送れません：レベル' .. level .. 'の装備品で、このワールドのレベル上限（' ..
+            maxLevel() .. '）を超えています。')
     end
 
     if hasFlag(item, 'FLAG_RARE') and (qty > 1 or player:hasItem(id)) and not bypassing then
-        return need(name .. ' is Rare: a character can hold only one' ..
+        return need(L(name .. ' is Rare: a character can hold only one' ..
             (player:hasItem(id) and ', and you already have one' or '') ..
-            ". The game won't hand out a second from the box.")
+            ". The game won't hand out a second from the box.",
+            jaName .. 'はRareアイテムなので、1つしか持てません' .. (player:hasItem(id) and '（すでに1つ持っています）' or '') ..
+            '。ポストから2つ目は受け取れません。'))
     end
 
     local stack = math.max(1, item.stack or 1)
     local stacks = math.ceil(qty / stack)
     if stacks > DELIVERY_MAX_STACKS then
-        return nil, string.format("That's %d stacks of %s: send at most %d at a time.", stacks, name,
-            DELIVERY_MAX_STACKS)
+        return nil, L(string.format("That's %d stacks of %s: send at most %d at a time.", stacks, name,
+            DELIVERY_MAX_STACKS), string.format('%sは%dスタックになります：一度に送れるのは%dスタックまでです。', jaName,
+            stacks, DELIVERY_MAX_STACKS))
     end
 
     local who, sent, left = player:getName(), 0, qty
@@ -863,18 +1064,22 @@ function edits.deliver(player, id, qty, from)
     end
 
     if sent == 0 then
-        return nil, 'The server would not post ' .. name .. ' to the delivery box (the box may be too full).'
+        return nil, L('The server would not post ' .. name .. ' to the delivery box (the box may be too full).',
+            'サーバーが' .. jaName .. 'をポストに送れませんでした（ポストがいっぱいかもしれません）。')
     end
 
-    local said = string.format('%d x %s sent to the delivery box, from %s%s.', sent, name, sender,
-        stacks > 1 and string.format(' (%d stacks)', math.ceil(sent / stack)) or '')
+    local said = L(string.format('%d x %s sent to the delivery box, from %s%s.', sent, name, sender,
+        stacks > 1 and string.format(' (%d stacks)', math.ceil(sent / stack)) or ''),
+        string.format('%s×%dをポストに送りました（差出人：%s%s）。', jaName, sent, sender,
+            stacks > 1 and string.format('、%dスタック', math.ceil(sent / stack)) or ''))
     if sent < qty then
-        said = said .. ' The server stopped at ' .. sent .. ' of ' .. qty .. ' (the box may be too full).'
+        said = said .. L(' The server stopped at ' .. sent .. ' of ' .. qty .. ' (the box may be too full).',
+            'サーバーは' .. qty .. '個のうち' .. sent .. '個で止まりました（ポストがいっぱいかもしれません）。')
     end
-    said = said .. ' Collect it at a moogle, or with Collect all.'
+    said = said .. L(' Collect it at a moogle, or with Collect all.', 'モーグリか「すべて受け取る」で受け取ってください。')
 
     if hasFlag(item, 'FLAG_EX') then
-        said = said .. " It is Ex: it can't be traded away again."
+        said = said .. L(" It is Ex: it can't be traded away again.", 'Exアイテムなので、ほかの人には渡せません。')
     end
 
     return said
@@ -883,31 +1088,34 @@ end
 -- "collect": everything waiting in the incoming box into the inventory, until it is full (DeliveryTakeAll)
 function edits.collect(player)
     if type(DeliveryTakeAll) ~= 'function' then
-        return nil, 'Collecting needs the newer map server (the one with !deliverybox).'
+        return nil, L('Collecting needs the newer map server (the one with !deliverybox).',
+            '受け取りには新しいマップサーバー（!deliverybox のあるもの）が必要です。')
     end
 
     local taken, left, why = DeliveryTakeAll(player:getID())
     taken, left, why = tonumber(taken) or 0, tonumber(left) or 0, tostring(why or '')
     if why == 'open' then
-        return nil, 'Close the delivery box window first.'
+        return nil, L('Close the delivery box window first.', '先にポストのウィンドウを閉じてください。')
     end
 
     if why == 'offline' then
-        return nil, 'The server could not find you in the world.'
+        return nil, L('The server could not find you in the world.', 'サーバーがワールドの中にあなたを見つけられませんでした。')
     end
 
     if taken == 0 and left == 0 then
-        return 'Your delivery box is empty.'
+        return L('Your delivery box is empty.', 'ポストは空です。')
     end
 
-    local said = string.format('Took %d item%s from the delivery box into the inventory.', taken,
-        taken == 1 and '' or 's')
+    local said = L(string.format('Took %d item%s from the delivery box into the inventory.', taken,
+        taken == 1 and '' or 's'), string.format('ポストから%d個をかばんに受け取りました。', taken))
     if left > 0 then
         if why == 'full' then
-            said = said .. string.format(' The inventory is full: %d still waiting.', left)
+            said = said .. L(string.format(' The inventory is full: %d still waiting.', left),
+                string.format('かばんがいっぱいです：まだ%d個残っています。', left))
         else
-            said = said .. string.format(" %d left (Rare items you already have, or ones this server doesn't know, " ..
-                'stay in the box).', left)
+            said = said .. L(string.format(" %d left (Rare items you already have, or ones this server doesn't know, " ..
+                'stay in the box).', left), string.format('まだ%d個残っています（すでに持っているRareアイテムや、' ..
+                'このサーバーが知らないアイテムはポストに残ります）。', left))
         end
     end
 
@@ -918,36 +1126,37 @@ end
 function edits.gil(player, amount)
     amount = tonumber(amount)
     if amount == nil or amount ~= math.floor(amount) or amount < 0 or amount > GIL_MAX then
-        return nil, 'Gil goes from 0 to ' .. comma(GIL_MAX) .. '.'
+        return nil, L('Gil goes from 0 to ' .. comma(GIL_MAX) .. '.', 'ギルは0〜' .. comma(GIL_MAX) .. 'です。')
     end
 
     local old = player:getGil()
     if amount == old then
-        return 'Gil is already ' .. comma(amount) .. '.'
+        return L('Gil is already ' .. comma(amount) .. '.', 'ギルはすでに' .. comma(amount) .. 'です。')
     end
 
     player:setGil(amount)
-    return 'Gil ' .. comma(old) .. ' -> ' .. comma(amount) .. '.'
+    return L('Gil ' .. comma(old) .. ' -> ' .. comma(amount) .. '.', 'ギル ' .. comma(old) .. ' → ' .. comma(amount))
 end
 
 function edits.level(player, level)
     level = tonumber(level)
     local top = maxLevel()
     if level == nil or level ~= math.floor(level) or level < 1 or level > top then
-        return nil, 'Levels go from 1 to ' .. top .. ' in this world.'
+        return nil, L('Levels go from 1 to ' .. top .. ' in this world.', 'このワールドのレベルは1〜' .. top .. 'です。')
     end
 
     if levelsAreSynced(player) then
-        return nil, 'Not while your level is synced or restricted.'
+        return nil, L('Not while your level is synced or restricted.', 'レベルシンクやレベル制限の間はできません。')
     end
 
     if player:isEngaged() then
-        return nil, 'Not in the middle of a fight.'
+        return nil, L('Not in the middle of a fight.', '戦闘中はできません。')
     end
 
     local job, old = JOBS[player:getMainJob()] or '?', player:getMainLvl()
+    local jaJob = JOB_NAMES_JA[player:getMainJob()] or job
     if level == old then
-        return job .. ' is already level ' .. level .. '.'
+        return L(job .. ' is already level ' .. level .. '.', jaJob .. 'はすでにレベル' .. level .. 'です。')
     end
 
     local note = ''
@@ -961,11 +1170,13 @@ function edits.level(player, level)
         end
 
         local from = player:getLevelCap()
-        note = ' Level cap ' .. from .. ' -> ' .. cap .. raiseCap(player, cap) .. '.'
+        local quests = raiseCap(player, cap)
+        note = L(' Level cap ' .. from .. ' -> ' .. cap .. quests .. '.', 'レベル上限 ' .. from .. ' → ' .. cap .. quests .. '。')
     end
 
     player:setLevel(level)
-    return job .. ' level ' .. old .. ' -> ' .. level .. ' (experience in the level reset to 0).' .. note
+    return L(job .. ' level ' .. old .. ' -> ' .. level .. ' (experience in the level reset to 0).',
+        jaJob .. 'のレベル ' .. old .. ' → ' .. level .. '（レベル内の経験値は0に戻りました）。') .. note
 end
 
 function edits.cap(player, cap)
@@ -976,12 +1187,13 @@ function edits.cap(player, cap)
     end
 
     if not ok then
-        return nil, 'The level cap can be ' .. table.concat(steps, ', ') .. ' in this world.'
+        return nil, L('The level cap can be ' .. table.concat(steps, ', ') .. ' in this world.',
+            'このワールドのレベル上限は ' .. table.concat(steps, '、') .. ' のいずれかです。')
     end
 
     local old = player:getLevelCap()
     if cap == old then
-        return 'The level cap is already ' .. cap .. '.'
+        return L('The level cap is already ' .. cap .. '.', 'レベル上限はすでに' .. cap .. 'です。')
     end
 
     if cap > old then
@@ -993,33 +1205,40 @@ function edits.cap(player, cap)
         end
 
         if highestJobLevel(player) < prev and not bypassing then
-            return need('Breaking the limit to ' .. cap .. ' needs a job at level ' .. prev .. ' first (each Limit ' ..
-                'Break quest is done at the old cap). Raise this job\'s level instead: the cap follows it.')
+            return need(L('Breaking the limit to ' .. cap .. ' needs a job at level ' .. prev .. ' first (each Limit ' ..
+                'Break quest is done at the old cap). Raise this job\'s level instead: the cap follows it.',
+                'レベル上限を' .. cap .. 'に上げるには、先にレベル' .. prev .. 'のジョブが必要です（限界突破クエストは' ..
+                '今の上限で受けるため）。代わりにこのジョブのレベルを上げれば、上限もそれに合わせて上がります。'))
         end
 
-        return 'Level cap ' .. old .. ' -> ' .. cap .. raiseCap(player, cap) .. '.'
+        local quests = raiseCap(player, cap)
+        return L('Level cap ' .. old .. ' -> ' .. cap .. quests .. '.', 'レベル上限 ' .. old .. ' → ' .. cap .. quests .. '。')
     end
 
     -- lower: only the current job's level can change here, so every other job must already fit under the new cap
     for id, abbr in ipairs(JOBS) do
         if id ~= player:getMainJob() and (player:getJobLevel(id) or 0) > cap then
-            return nil, abbr .. ' is level ' .. player:getJobLevel(id) .. ', above ' .. cap .. '. Only the job you ' ..
-                'are on can be changed here: lower it in the desktop editor, or change to it and lower it first.'
+            return nil, L(abbr .. ' is level ' .. player:getJobLevel(id) .. ', above ' .. cap .. '. Only the job you ' ..
+                'are on can be changed here: lower it in the desktop editor, or change to it and lower it first.',
+                jobJa(id) .. 'がレベル' .. player:getJobLevel(id) .. 'で、' .. cap .. 'を超えています。ここで変えられるのは' ..
+                '今のジョブだけです：デスクトップのエディターで下げるか、そのジョブに変えて先に下げてください。')
         end
     end
 
     local note = ''
     if player:getMainLvl() > cap then
         if levelsAreSynced(player) or player:isEngaged() then
-            return nil, 'Not while your level is synced or restricted, or in a fight.'
+            return nil, L('Not while your level is synced or restricted, or in a fight.',
+                'レベルシンクやレベル制限の間、または戦闘中はできません。')
         end
 
-        note = ' ' .. (JOBS[player:getMainJob()] or '?') .. ' lowered ' .. player:getMainLvl() .. ' -> ' .. cap .. '.'
+        note = L(' ' .. (JOBS[player:getMainJob()] or '?') .. ' lowered ' .. player:getMainLvl() .. ' -> ' .. cap .. '.',
+            jobJa(player:getMainJob()) .. 'のレベル ' .. player:getMainLvl() .. ' → ' .. cap .. '（引き下げ）。')
         player:setLevel(cap)
     end
 
     lowerCap(player, cap)
-    return 'Level cap ' .. old .. ' -> ' .. cap .. '.' .. note
+    return L('Level cap ' .. old .. ' -> ' .. cap .. '.', 'レベル上限 ' .. old .. ' → ' .. cap .. '。') .. note
 end
 
 -- ---------------------------------------------------------------------------------------------- spells
@@ -1071,19 +1290,6 @@ local function tagInEra(tag)
     return tag == nil or setting('ENABLE_' .. tag, 0) ~= 0
 end
 
-local function pretty(name)
-    local words = {}
-    for w in tostring(name):gsub('_', ' '):gmatch('%S+') do
-        if w:match('^[ivx]+$') then
-            words[#words + 1] = w:upper()
-        else
-            words[#words + 1] = w:sub(1, 1):upper() .. w:sub(2)
-        end
-    end
-
-    return table.concat(words, ' ')
-end
-
 -- the era jobs the character has, at a level above 0
 local function heldJobs(player)
     local out = {}
@@ -1127,23 +1333,29 @@ local function spellNeeds(s)
     local parts = {}
     for job = 1, #JOBS do
         if s.levels[job] and jobInEra(job) then
-            parts[#parts + 1] = JOBS[job] .. ' ' .. s.levels[job]
+            parts[#parts + 1] = L(JOBS[job] .. ' ' .. s.levels[job], jobShortJa(job) .. s.levels[job])
         end
     end
 
-    return table.concat(parts, ', ')
+    return table.concat(parts, L(', ', '、'))
+end
+
+local function spellTableMissing()
+    return L("The world's spell table (sql/spell_list.sql) can't be read.",
+        'このワールドの魔法一覧（sql/spell_list.sql）を読めません。')
 end
 
 local function findSpell(word)
     local spells = loadSpells()
     if not spells then
-        return nil, "The world's spell table (sql/spell_list.sql) can't be read."
+        return nil, spellTableMissing()
     end
 
     local id = tonumber(word)
     local s = id and spells[id]
     if not s or not spellInEra(s) then
-        return nil, 'Spell ' .. tostring(word) .. " doesn't exist in this world's era."
+        return nil, L('Spell ' .. tostring(word) .. " doesn't exist in this world's era.",
+            '魔法 ' .. tostring(word) .. ' はこのワールドの時代設定にはありません。')
     end
 
     return id, s
@@ -1153,22 +1365,24 @@ end
 local function scopeJobs(player, scope)
     scope = string.lower(tostring(scope or 'all'))
     if scope == 'all' then
-        return heldJobs(player), 'every unlocked job'
+        return heldJobs(player), L('every unlocked job', '取得済みの全ジョブ')
     elseif scope == 'main' then
         local job = player:getMainJob()
-        return { job }, 'the main job (' .. JOBS[job] .. ' ' .. player:getMainLvl() .. ')'
+        return { job }, L('the main job (' .. JOBS[job] .. ' ' .. player:getMainLvl() .. ')',
+            'メインジョブ（' .. jobJa(job) .. 'レベル' .. player:getMainLvl() .. '）')
     end
 
     local job = jobId(scope)
     if job == nil or not jobInEra(job) then
-        return nil, 'Unknown job ' .. scope .. '.'
+        return nil, L('Unknown job ' .. scope .. '.', '不明なジョブです：' .. scope)
     end
 
     if not hasJob(player, job) then
-        return nil, JOBS[job] .. ' is locked: unlock it first.'
+        return nil, L(JOBS[job] .. ' is locked: unlock it first.', jobJa(job) .. 'は未取得です：先に取得してください。')
     end
 
-    return { job }, JOBS[job] .. ' ' .. (player:getJobLevel(job) or 0)
+    return { job }, L(JOBS[job] .. ' ' .. (player:getJobLevel(job) or 0),
+        jobJa(job) .. 'レベル' .. (player:getJobLevel(job) or 0))
 end
 
 function edits.spell(player, word)
@@ -1177,18 +1391,21 @@ function edits.spell(player, word)
         return nil, s
     end
 
+    local jaName = q(tok('sp', id, pretty(s.name)))
     if player:hasSpell(id) then
-        return pretty(s.name) .. ' is already known.'
+        return L(pretty(s.name) .. ' is already known.', jaName .. 'はすでに習得しています。')
     end
 
     if not bypassing and learnableBy(player, s, heldJobs(player)) == nil then
-        return need('No job of yours can learn ' .. pretty(s.name) .. ' yet (needs ' .. spellNeeds(s) .. ').')
+        return need(L('No job of yours can learn ' .. pretty(s.name) .. ' yet (needs ' .. spellNeeds(s) .. ').',
+            'まだ' .. jaName .. 'を習得できるジョブがありません（' .. spellNeeds(s) .. 'が必要）。'))
     end
 
     player:addSpell(id)
-    local text = 'Spell ' .. pretty(s.name) .. ' learned.'
+    local text = L('Spell ' .. pretty(s.name) .. ' learned.', '魔法' .. jaName .. 'を習得しました。')
     if QUEST_SPELLS[s.name] then
-        text = text .. ' It normally comes from a quest or a fight, not from leveling.'
+        text = text .. L(' It normally comes from a quest or a fight, not from leveling.',
+            '本来はレベルではなく、クエストや戦闘で覚える魔法です。')
     end
 
     return text
@@ -1200,18 +1417,19 @@ function edits.forget(player, word)
         return nil, s
     end
 
+    local jaName = q(tok('sp', id, pretty(s.name)))
     if not player:hasSpell(id) then
-        return pretty(s.name) .. ' is not known.'
+        return L(pretty(s.name) .. ' is not known.', jaName .. 'は習得していません。')
     end
 
     player:delSpell(id)
-    return 'Spell ' .. pretty(s.name) .. ' forgotten.'
+    return L('Spell ' .. pretty(s.name) .. ' forgotten.', '魔法' .. jaName .. 'を忘れました。')
 end
 
 function edits.spells(player, scope)
     local spells = loadSpells()
     if not spells then
-        return nil, "The world's spell table (sql/spell_list.sql) can't be read."
+        return nil, spellTableMissing()
     end
 
     local jobs, what = scopeJobs(player, scope)
@@ -1231,8 +1449,9 @@ function edits.spells(player, scope)
     end
 
     if #list == 0 then
-        return 'No new spells: ' .. what .. ' already know' .. (#jobs == 1 and 's' or '') .. ' everything ' ..
-            (#jobs == 1 and 'its level allows.' or 'their levels allow.')
+        return L('No new spells: ' .. what .. ' already know' .. (#jobs == 1 and 's' or '') .. ' everything ' ..
+            (#jobs == 1 and 'its level allows.' or 'their levels allow.'),
+            '新しく覚えられる魔法はありません：' .. what .. 'のレベルで覚えられる魔法はすべて習得済みです。')
     end
 
     table.sort(list)
@@ -1244,25 +1463,29 @@ function edits.spells(player, scope)
     local parts = {}
     for job = 1, #JOBS do
         if per[job] then
-            parts[#parts + 1] = JOBS[job] .. ' ' .. per[job]
+            parts[#parts + 1] = L(JOBS[job] .. ' ' .. per[job], jobShortJa(job) .. per[job])
         end
     end
 
-    return 'Learned ' .. #list .. ' spells available at the current levels of ' .. what .. ' (' ..
-        table.concat(parts, ', ') .. ').'
+    return L('Learned ' .. #list .. ' spells available at the current levels of ' .. what .. ' (' ..
+        table.concat(parts, ', ') .. ').', what .. 'の今のレベルで覚えられる魔法を' .. #list .. '個習得しました（' ..
+        table.concat(parts, '、') .. '）。')
 end
 
 -- ---------------------------------------------------------------------------------------------- skills
 -- Combat and magic skills: the most one can hold is the best cap of the character's jobs at their levels (skill
 -- gained on one job stays), as the server works it out. Lowering is always allowed. The automaton's skills and
 -- chocobo digging are left out, as in the desktop editor.
-local SKILLS = { { 1, 'Hand-to-Hand' }, { 2, 'Dagger' }, { 3, 'Sword' }, { 4, 'Great Sword' }, { 5, 'Axe' },
-    { 6, 'Great Axe' }, { 7, 'Scythe' }, { 8, 'Polearm' }, { 9, 'Katana' }, { 10, 'Great Katana' }, { 11, 'Club' },
-    { 12, 'Staff' }, { 25, 'Archery' }, { 26, 'Marksmanship' }, { 27, 'Throwing' }, { 28, 'Guard' }, { 29, 'Evasion' },
-    { 30, 'Shield' }, { 31, 'Parry' }, { 32, 'Divine Magic' }, { 33, 'Healing Magic' }, { 34, 'Enhancing Magic' },
-    { 35, 'Enfeebling Magic' }, { 36, 'Elemental Magic' }, { 37, 'Dark Magic' }, { 38, 'Summoning Magic' },
-    { 39, 'Ninjutsu' }, { 40, 'Singing' }, { 41, 'String Instrument' }, { 42, 'Wind Instrument' },
-    { 43, 'Blue Magic' }, { 44, 'Geomancy' }, { 45, 'Handbell' } }
+local SKILLS = { { 1, 'Hand-to-Hand', '格闘' }, { 2, 'Dagger', '短剣' }, { 3, 'Sword', '片手剣' },
+    { 4, 'Great Sword', '両手剣' }, { 5, 'Axe', '片手斧' }, { 6, 'Great Axe', '両手斧' }, { 7, 'Scythe', '両手鎌' },
+    { 8, 'Polearm', '両手槍' }, { 9, 'Katana', '片手刀' }, { 10, 'Great Katana', '両手刀' }, { 11, 'Club', '片手棍' },
+    { 12, 'Staff', '両手棍' }, { 25, 'Archery', '弓術' }, { 26, 'Marksmanship', '射撃' }, { 27, 'Throwing', '投てき' },
+    { 28, 'Guard', 'ガード' }, { 29, 'Evasion', '回避' }, { 30, 'Shield', '盾' }, { 31, 'Parry', '受け流し' },
+    { 32, 'Divine Magic', '神聖魔法' }, { 33, 'Healing Magic', '回復魔法' }, { 34, 'Enhancing Magic', '強化魔法' },
+    { 35, 'Enfeebling Magic', '弱体魔法' }, { 36, 'Elemental Magic', '精霊魔法' }, { 37, 'Dark Magic', '暗黒魔法' },
+    { 38, 'Summoning Magic', '召喚魔法' }, { 39, 'Ninjutsu', '忍術' }, { 40, 'Singing', '歌唱' },
+    { 41, 'String Instrument', '弦楽器' }, { 42, 'Wind Instrument', '管楽器' }, { 43, 'Blue Magic', '青魔法' },
+    { 44, 'Geomancy', '風水魔法' }, { 45, 'Handbell', '風水鈴' } }
 
 local function maxSkill(player, level, job, id)
     local ok, cap = pcall(function() return player:getMaxSkillLevel(level, job, id) end)
@@ -1315,31 +1538,35 @@ end
 function edits.skill(player, word, value)
     local sk = findSkill(player, word)
     if not sk then
-        return nil, 'Unknown skill ' .. tostring(word) .. " (or no job of this world's era has it)."
+        return nil, L('Unknown skill ' .. tostring(word) .. " (or no job of this world's era has it).",
+            '不明なスキルです：' .. tostring(word) .. '（またはこの時代設定のどのジョブにもありません）。')
     end
 
     local level = tonumber(value)
     if level == nil or level < 0 or level ~= math.floor(level) then
-        return nil, 'A skill goes from 0 up.'
+        return nil, L('A skill goes from 0 up.', 'スキルは0以上です。')
     end
 
     local now = skillNow(player, sk[1])
     if level == now then
-        return sk[2] .. ' is already ' .. level .. '.'
+        return L(sk[2] .. ' is already ' .. level .. '.', sk[3] .. 'はすでに' .. level .. 'です。')
     end
 
     if level > now then
         local cap, by = skillCap(player, sk[1], heldJobs(player))
         if by == nil then
-            return nil, 'No job of yours has ' .. sk[2] .. ' skill: unlock one that has it first.'
+            return nil, L('No job of yours has ' .. sk[2] .. ' skill: unlock one that has it first.',
+                sk[3] .. 'スキルを持つジョブがありません：先にそのスキルのあるジョブを取得してください。')
         elseif level > cap then
-            return nil, sk[2] .. ' goes up to ' .. cap .. ' for you (' .. JOBS[by] .. ' ' .. player:getJobLevel(by) ..
-                ' is your best job for it). Raise a job for more.'
+            return nil, L(sk[2] .. ' goes up to ' .. cap .. ' for you (' .. JOBS[by] .. ' ' .. player:getJobLevel(by) ..
+                ' is your best job for it). Raise a job for more.', sk[3] .. 'は' .. cap .. 'まで上げられます（いちばん' ..
+                '高いのは' .. jobJa(by) .. 'レベル' .. player:getJobLevel(by) .. '）。もっと上げるにはジョブのレベルを' ..
+                '上げてください。')
         end
     end
 
     player:setSkillLevel(sk[1], level * 10)
-    return sk[2] .. ' skill ' .. now .. ' -> ' .. level .. '.'
+    return L(sk[2] .. ' skill ' .. now .. ' -> ' .. level .. '.', sk[3] .. 'スキル ' .. now .. ' → ' .. level)
 end
 
 function edits.skills(player, scope)
@@ -1353,25 +1580,30 @@ function edits.skills(player, scope)
         local cap = skillCap(player, sk[1], jobs)
         if cap > skillNow(player, sk[1]) then
             player:setSkillLevel(sk[1], cap * 10)
-            raised[#raised + 1] = sk[2] .. ' ' .. cap
+            raised[#raised + 1] = L(sk[2], sk[3]) .. ' ' .. cap
         end
     end
 
     if #raised == 0 then
-        return 'No skill to raise: every skill is already at the cap of ' .. what .. '.'
+        return L('No skill to raise: every skill is already at the cap of ' .. what .. '.',
+            '上げられるスキルはありません：どのスキルもすでに' .. what .. 'の上限です。')
     end
 
-    return 'Raised ' .. #raised .. ' skill' .. (#raised > 1 and 's' or '') .. ' to the cap of ' .. what .. ': ' ..
-        table.concat(raised, ', ') .. '.'
+    return L('Raised ' .. #raised .. ' skill' .. (#raised > 1 and 's' or '') .. ' to the cap of ' .. what .. ': ' ..
+        table.concat(raised, ', ') .. '.', 'スキル' .. #raised .. '個を' .. what .. 'の上限まで上げました：' ..
+        table.concat(raised, '、') .. '。')
 end
 
 -- ---------------------------------------------------------------------------------------------- crafts
 -- A craft's level and its guild rank go together (Amateur up to 10, Recruit 11-20 ... Veteran 91-100); the crafts
 -- other than fishing share the levels above the world's common cap (settings/map.lua).
-local CRAFTS = { { 48, 'Fishing' }, { 49, 'Woodworking' }, { 50, 'Smithing' }, { 51, 'Goldsmithing' },
-    { 52, 'Clothcraft' }, { 53, 'Leathercraft' }, { 54, 'Bonecraft' }, { 55, 'Alchemy' }, { 56, 'Cooking' } }
+local CRAFTS = { { 48, 'Fishing', '釣り' }, { 49, 'Woodworking', '木工' }, { 50, 'Smithing', '鍛冶' },
+    { 51, 'Goldsmithing', '彫金' }, { 52, 'Clothcraft', '裁縫' }, { 53, 'Leathercraft', '革細工' },
+    { 54, 'Bonecraft', '骨細工' }, { 55, 'Alchemy', '錬金術' }, { 56, 'Cooking', '調理' } }
 local CRAFT_RANKS = { [0] = 'Amateur', 'Recruit', 'Initiate', 'Novice', 'Apprentice', 'Journeyman', 'Craftsman',
     'Artisan', 'Adept', 'Veteran', 'Expert', 'Authority', 'Luminary', 'Master' }
+-- the Japanese guild ranks as far as the editor sets them (the later ones stay in English)
+local CRAFT_RANKS_JA = { [0] = '素人', '見習', '徒弟', '下級職人', '名取', '目録', '印可', '高弟', '皆伝', '師範' }
 local CRAFT_MAX = 100
 
 local function mapSetting(name, default)
@@ -1393,18 +1625,19 @@ function edits.craft(player, word, value)
     end
 
     if not craft then
-        return nil, 'Unknown craft ' .. tostring(word) .. '.'
+        return nil, L('Unknown craft ' .. tostring(word) .. '.', '不明な合成スキルです：' .. tostring(word))
     end
 
     local level = tonumber(value)
     if level == nil or level < 0 or level > CRAFT_MAX or level ~= math.floor(level) then
-        return nil, 'A craft goes from 0 to ' .. CRAFT_MAX .. ' (Veteran) in this era.'
+        return nil, L('A craft goes from 0 to ' .. CRAFT_MAX .. ' (Veteran) in this era.',
+            'この時代設定の合成スキルは0〜' .. CRAFT_MAX .. '（師範）です。')
     end
 
     local id, rank = craft[1], craftRankFor(level)
     local old, oldRank = player:getCharSkillLevel(id) or 0, player:getSkillRank(id) or 0
     if math.floor(old / 10) == level and oldRank == rank then
-        return craft[2] .. ' is already ' .. level .. '.'
+        return L(craft[2] .. ' is already ' .. level .. '.', craft[3] .. 'はすでに' .. level .. 'です。')
     end
 
     if id ~= 48 then
@@ -1418,17 +1651,20 @@ function edits.craft(player, word, value)
         end
 
         if used > points then
-            return nil, string.format('Crafts above level %d share %d levels in this world: %s %d would need %d. ' ..
+            return nil, L(string.format('Crafts above level %d share %d levels in this world: %s %d would need %d. ' ..
                 'Lower another craft first.', math.floor(common / 10), math.floor(points / 10), craft[2], level,
-                math.ceil(used / 10))
+                math.ceil(used / 10)), string.format('このワールドでは、レベル%dを超える合成スキルは合わせて%dレベルまでです：' ..
+                '%s %dには%dレベル必要です。先にほかの合成スキルを下げてください。', math.floor(common / 10),
+                math.floor(points / 10), craft[3], level, math.ceil(used / 10)))
         end
     end
 
     -- the rank first: the level is written after it, as it is
     player:setSkillRank(id, rank)
     player:setSkillLevel(id, level * 10)
-    return string.format('%s %d (%s) -> %d (%s).', craft[2], math.floor(old / 10), CRAFT_RANKS[oldRank] or '?', level,
-        CRAFT_RANKS[rank])
+    return L(string.format('%s %d (%s) -> %d (%s).', craft[2], math.floor(old / 10), CRAFT_RANKS[oldRank] or '?', level,
+        CRAFT_RANKS[rank]), string.format('%s %d（%s）→ %d（%s）', craft[3], math.floor(old / 10),
+        CRAFT_RANKS_JA[oldRank] or CRAFT_RANKS[oldRank] or '?', level, CRAFT_RANKS_JA[rank] or CRAFT_RANKS[rank]))
 end
 
 -- ---------------------------------------------------------------------------------------------- weapon skills
@@ -1452,7 +1688,7 @@ local function wsRows()
         local ids = xi.quest and xi.quest.id and xi.quest.id[row[2]]
         local quest = ids and ids[row[3]]
         if ws and quest and LOG_ID[row[2]] then
-            out[#out + 1] = { name = row[1], ws = ws, log = LOG_ID[row[2]], quest = quest }
+            out[#out + 1] = { name = row[1], ws = ws, log = LOG_ID[row[2]], quest = quest, questName = row[3] }
         end
     end
 
@@ -1468,13 +1704,16 @@ function edits.ws(player, word, onoff)
     end
 
     if not row then
-        return nil, 'No quest of this world teaches weapon skill ' .. tostring(word) .. '.'
+        return nil, L('No quest of this world teaches weapon skill ' .. tostring(word) .. '.',
+            'このワールドには、ウェポンスキル ' .. tostring(word) .. ' を覚えるクエストがありません。')
     end
 
     local on = onoff ~= 'off'
     local name = pretty(string.lower(row.name))
+    local jaName, jaQuest = q(wsTok(row.name)), q(questTok(row.log, row.quest, row.questName))
     if player:hasLearnedWeaponskill(row.ws) == on then
-        return name .. (on and ' is already learned.' or ' is not learned.')
+        return L(name .. (on and ' is already learned.' or ' is not learned.'),
+            jaName .. (on and 'はすでに習得しています。' or 'は習得していません。'))
     end
 
     if on then
@@ -1483,12 +1722,14 @@ function edits.ws(player, word, onoff)
             player:completeQuest(row.log, row.quest)
         end
 
-        return 'Weapon skill ' .. name .. ' learned. The quest that teaches it flagged complete.'
+        return L('Weapon skill ' .. name .. ' learned. The quest that teaches it flagged complete.',
+            'ウェポンスキル' .. jaName .. 'を習得しました。覚えるクエスト' .. jaQuest .. 'を完了にしました。')
     end
 
     player:delLearnedWeaponskill(row.ws)
     player:delQuest(row.log, row.quest)
-    return 'Weapon skill ' .. name .. ' forgotten. The quest that teaches it flagged not started.'
+    return L('Weapon skill ' .. name .. ' forgotten. The quest that teaches it flagged not started.',
+        'ウェポンスキル' .. jaName .. 'を忘れました。覚えるクエスト' .. jaQuest .. 'を未受注に戻しました。')
 end
 
 -- ---------------------------------------------------------------------------------------------- quests
@@ -1503,6 +1744,7 @@ end
 local QUEST_LOG_ERA = { [6] = 'TOAU', [7] = 'WOTG', [8] = 'ABYSSEA', [9] = 'SOA', [10] = 'SOA' }
 local QUEST_STATUS = { none = 0, active = 1, done = 2 }
 local QUEST_WORD = { [0] = 'not started', [1] = 'in progress', [2] = 'complete' }
+local QUEST_WORD_JA = { [0] = '未受注', [1] = '進行中', [2] = '完了' }
 
 local function questLogInEra(log)
     local era = QUEST_LOG_ERA[log]
@@ -1545,22 +1787,25 @@ function edits.quest(player, logWord, idWord, status)
     local log, id = tonumber(logWord), tonumber(idWord)
     local want = QUEST_STATUS[tostring(status)]
     if want == nil then
-        return nil, 'A quest is not started, in progress or complete.'
+        return nil, L('A quest is not started, in progress or complete.', 'クエストの状態は未受注・進行中・完了のどれかです。')
     end
 
     if log == nil or not questLogInEra(log) then
-        return nil, "That quest log is not in this world's era."
+        return nil, L("That quest log is not in this world's era.", 'そのクエストのリストは、このワールドの時代設定にはありません。')
     end
 
     local name = id and questName(log, id)
     if not name then
-        return nil, 'This world has no quest ' .. tostring(idWord) .. ' in that log.'
+        return nil, L('This world has no quest ' .. tostring(idWord) .. ' in that log.',
+            'このワールドには、そのリストのクエスト ' .. tostring(idWord) .. ' はありません。')
     end
 
     local label = "'" .. pretty(name:lower()) .. "'"
+    local jaLabel = q(questTok(log, id, name))
     local now = player:getQuestStatus(log, id)
     if now == want then
-        return 'Quest ' .. label .. ' is already ' .. QUEST_WORD[want] .. '.'
+        return L('Quest ' .. label .. ' is already ' .. QUEST_WORD[want] .. '.',
+            'クエスト' .. jaLabel .. 'はすでに' .. QUEST_WORD_JA[want] .. 'です。')
     end
 
     local key, did = LOG_KEY[log], {}
@@ -1573,15 +1818,18 @@ function edits.quest(player, logWord, idWord, status)
     for job, u in pairs(JOB_UNLOCK) do
         if u[1] == key and u[2] == name and jobInEra(job) then
             if want == 2 then
-                local more, why, mark = unlockJob(player, job, ' (its quest was flagged complete)')
+                local more, why, mark = unlockJob(player, job,
+                    L(' (its quest was flagged complete)', '（取得クエストを完了にしたため）'))
                 if not more then
-                    return nil, why .. (mark and ' Bypass the requirement to do it anyway.' or ''), mark
+                    return nil, why .. (mark and bypassHint() or ''), mark
                 end
 
                 add(more)
             elseif hasJob(player, job) then
-                return nil, JOBS[job] .. " is unlocked, and this quest is what unlocks it: locking a job again can't " ..
-                    'be done while you are logged in. Use the desktop app with the world stopped.'
+                return nil, L(JOBS[job] .. " is unlocked, and this quest is what unlocks it: locking a job again can't " ..
+                    'be done while you are logged in. Use the desktop app with the world stopped.',
+                    jobJa(job) .. 'は取得済みで、このクエストがその取得クエストです：ログイン中にジョブを未取得に戻すことは' ..
+                    'できません。ワールドを止めてデスクトップアプリを使ってください。')
             end
         end
     end
@@ -1591,7 +1839,7 @@ function edits.quest(player, logWord, idWord, status)
             if want == 2 then
                 local more, why, mark = unlockSubjob(player)
                 if not more then
-                    return nil, why .. ' Bypass the requirement to do it anyway.', mark
+                    return nil, why .. bypassHint(), mark
                 end
 
                 add(more)
@@ -1600,8 +1848,10 @@ function edits.quest(player, logWord, idWord, status)
                 local otherId = xi.quest.id[other[1]] and xi.quest.id[other[1]][other[2]]
                 local otherDone = otherId and player:hasCompletedQuest(LOG_ID[other[1]], otherId)
                 if subjobUnlocked(player) and not otherDone then
-                    return nil, "Support jobs are unlocked, and this quest is what unlocks them: locking them again " ..
-                        "can't be done while you are logged in. Use the desktop app with the world stopped."
+                    return nil, L("Support jobs are unlocked, and this quest is what unlocks them: locking them again " ..
+                        "can't be done while you are logged in. Use the desktop app with the world stopped.",
+                        'サポートジョブは取得済みで、このクエストがその取得クエストです：ログイン中にサポートジョブを' ..
+                        '未取得に戻すことはできません。ワールドを止めてデスクトップアプリを使ってください。')
                 end
             end
         end
@@ -1637,10 +1887,12 @@ function edits.quest(player, logWord, idWord, status)
             local wsName = pretty(r.name:lower())
             if want == 2 then
                 player:addLearnedWeaponskill(r.ws)
-                did[#did + 1] = 'Weapon skill ' .. wsName .. ' learned (its quest teaches it).'
+                did[#did + 1] = L('Weapon skill ' .. wsName .. ' learned (its quest teaches it).',
+                    'ウェポンスキル' .. q(wsTok(r.name)) .. 'を習得しました（このクエストで覚えるため）。')
             else
                 player:delLearnedWeaponskill(r.ws)
-                did[#did + 1] = 'Weapon skill ' .. wsName .. ' forgotten (its quest teaches it).'
+                did[#did + 1] = L('Weapon skill ' .. wsName .. ' forgotten (its quest teaches it).',
+                    'ウェポンスキル' .. q(wsTok(r.name)) .. 'を忘れました（このクエストで覚えるため）。')
             end
         end
     end
@@ -1664,9 +1916,11 @@ function edits.quest(player, logWord, idWord, status)
         clearVars(player, string.format('Quest[%d][%d]', log, id))
     end
 
-    table.insert(did, 1, 'Quest ' .. label .. ' flagged ' .. QUEST_WORD[want] ..
-        (want ~= 1 and ' (its progress variables are cleared).' or '.'))
-    return table.concat(did, ' ')
+    table.insert(did, 1, L('Quest ' .. label .. ' flagged ' .. QUEST_WORD[want] ..
+        (want ~= 1 and ' (its progress variables are cleared).' or '.'),
+        'クエスト' .. jaLabel .. 'を' .. QUEST_WORD_JA[want] .. 'にしました' ..
+        (want ~= 1 and '（進行状況の変数はクリアしました）。' or '。')))
+    return finish(did)
 end
 
 -- ---------------------------------------------------------------------------------------------- missions
@@ -1676,7 +1930,7 @@ end
 local MISSION_NONE = 65535
 local NATIONS = { [0] = "San d'Oria", [1] = 'Bastok', [2] = 'Windurst' }
 local MISSIONS = {
-    [0] = { area = 'sandoria', name = "San d'Oria", era = nil,
+    [0] = { area = 'sandoria', name = "San d'Oria", ja = 'サンドリア', era = nil,
         steps = {
             { "1-1", "SMASH_THE_ORCISH_SCOUTS", "Smash the Orcish Scouts" },
             { "1-2", "BAT_HUNT", "Bat Hunt" },
@@ -1701,7 +1955,7 @@ local MISSIONS = {
         },
         extra = { "JOURNEY_TO_BASTOK", "JOURNEY_TO_WINDURST", "JOURNEY_TO_BASTOK2", "JOURNEY_TO_WINDURST2" },
     },
-    [1] = { area = 'bastok', name = "Bastok", era = nil,
+    [1] = { area = 'bastok', name = "Bastok", ja = 'バストゥーク', era = nil,
         steps = {
             { "1-1", "THE_ZERUHN_REPORT", "The Zeruhn Report" },
             { "1-2", "GEOLOGICAL_SURVEY", "A Geological Survey" },
@@ -1726,7 +1980,7 @@ local MISSIONS = {
         },
         extra = { "THE_EMISSARY_SANDORIA", "THE_EMISSARY_WINDURST", "THE_EMISSARY_SANDORIA2", "THE_EMISSARY_WINDURST2" },
     },
-    [2] = { area = 'windurst', name = "Windurst", era = nil,
+    [2] = { area = 'windurst', name = "Windurst", ja = 'ウィンダス', era = nil,
         steps = {
             { "1-1", "THE_HORUTOTO_RUINS_EXPERIMENT", "The Horutoto Ruins Experiment" },
             { "1-2", "THE_HEART_OF_THE_MATTER", "The Heart of the Matter" },
@@ -1751,7 +2005,7 @@ local MISSIONS = {
         },
         extra = { "THE_THREE_KINGDOMS_SANDORIA", "THE_THREE_KINGDOMS_BASTOK", "THE_THREE_KINGDOMS_SANDORIA2", "THE_THREE_KINGDOMS_BASTOK2" },
     },
-    [3] = { area = 'zilart', name = "Rise of the Zilart", era = "ROTZ",
+    [3] = { area = 'zilart', name = "Rise of the Zilart", ja = 'ジラートの幻影', era = "ROTZ",
         steps = {
             { "1", "THE_NEW_FRONTIER", "The New Frontier" },
             { "2", "WELCOME_TNORG", "Welcome to Norg" },
@@ -1772,7 +2026,7 @@ local MISSIONS = {
             { "17", "AWAKENING", "Awakening" },
         },
     },
-    [4] = { area = 'toau', name = "Treasures of Aht Urhgan", era = "TOAU",
+    [4] = { area = 'toau', name = "Treasures of Aht Urhgan", ja = 'アトルガンの秘宝', era = "TOAU",
         steps = {
             { "1", "LAND_OF_SACRED_SERPENTS", "Land of Sacred Serpents" },
             { "2", "IMMORTAL_SENTRIES", "Immortal Sentries", nil, "PRIVATE_SECOND_CLASS" },
@@ -1830,12 +2084,12 @@ local function missionLog(logWord)
     local log = tonumber(logWord)
     local m = log and MISSIONS[log]
     if not m or (m.era and not tagInEra(m.era)) then
-        return nil, "That mission log is not in this world's era."
+        return nil, L("That mission log is not in this world's era.", 'そのミッションは、このワールドの時代設定にはありません。')
     end
 
     local ids = xi.mission and xi.mission.id and xi.mission.id[m.area]
     if not ids then
-        return nil, 'This world has no ' .. m.name .. ' missions.'
+        return nil, L('This world has no ' .. m.name .. ' missions.', 'このワールドには' .. m.ja .. 'のミッションがありません。')
     end
 
     local steps = {}
@@ -1855,13 +2109,16 @@ function edits.missions(player, logWord, doneWord)
     end
 
     if log <= 2 and log ~= player:getNation() then
-        return nil, 'You serve ' .. (NATIONS[player:getNation()] or 'no nation') .. ": only its own nation's " ..
-            'missions can be done. Change allegiance first.'
+        local home = NATIONS_JA[player:getNation()]
+        return nil, L('You serve ' .. (NATIONS[player:getNation()] or 'no nation') .. ": only its own nation's " ..
+            'missions can be done. Change allegiance first.',
+            (home and ('あなたの所属国は' .. home .. 'です') or 'あなたには所属国がありません') ..
+            '：国のミッションは自国のものしか進められません。先に所属国を変えてください。')
     end
 
     local done = tonumber(doneWord)
     if done == nil or done < 0 or done > #steps or done ~= math.floor(done) then
-        return nil, 'That log has ' .. #steps .. ' missions.'
+        return nil, L('That log has ' .. #steps .. ' missions.', 'このミッションの数は' .. #steps .. 'です。')
     end
 
     local changed, auto = 0, {}
@@ -1895,11 +2152,14 @@ function edits.missions(player, logWord, doneWord)
     if log <= 2 then
         if cur ~= MISSION_NONE and not player:hasCompletedMission(log, cur) then
             player:delMission(log, cur)
-            auto[#auto + 1] = 'No nation mission under way: take the next one from a gate guard.'
+            auto[#auto + 1] = L('No nation mission under way: take the next one from a gate guard.',
+                '進行中の国のミッションはありません：次のミッションは門番から受けてください。')
         end
     elseif done < #steps and cur ~= steps[done + 1].id then
-        player:addMission(log, steps[done + 1].id)
-        auto[#auto + 1] = 'Current mission: ' .. steps[done + 1].number .. ' ' .. steps[done + 1].name .. '.'
+        local nxt = steps[done + 1]
+        player:addMission(log, nxt.id)
+        auto[#auto + 1] = L('Current mission: ' .. nxt.number .. ' ' .. nxt.name .. '.',
+            '進行中のミッション：' .. nxt.number .. ' ' .. q(tok('m', log .. ':' .. nxt.id, nxt.name)) .. '。')
     end
 
     pcall(function() player:setMissionStatus(log, 0) end)
@@ -1907,7 +2167,8 @@ function edits.missions(player, logWord, doneWord)
         local t = steps[i].title and xi.title and xi.title[steps[i].title]
         if t and not player:hasTitle(t) then
             player:addTitle(t)
-            auto[#auto + 1] = "Title '" .. pretty(steps[i].title:lower()) .. "' earned."
+            local en = pretty(steps[i].title:lower())
+            auto[#auto + 1] = L("Title '" .. en .. "' earned.", '称号' .. q(tok('ti', t, en)) .. 'を獲得しました。')
         end
     end
 
@@ -1921,49 +2182,61 @@ function edits.missions(player, logWord, doneWord)
         if old ~= rank then
             player:setRank(rank)
             player:setRankPoints(0)
-            auto[#auto + 1] = NATIONS[log] .. ' rank ' .. old .. ' -> ' .. rank .. ' (it comes with those missions; rank ' ..
-                'points reset to 0).'
+            auto[#auto + 1] = L(NATIONS[log] .. ' rank ' .. old .. ' -> ' .. rank .. ' (it comes with those missions; rank ' ..
+                'points reset to 0).', NATIONS_JA[log] .. 'のランク ' .. old .. ' → ' .. rank .. '（このミッションに伴うもの。' ..
+                'ランクポイントは0に戻しました）。')
         end
     end
 
+    -- the last mission done, for the Japanese texts
+    local lastJa = done > 0 and (steps[done].number .. ' ' .. q(tok('m', log .. ':' .. steps[done].id, steps[done].name)))
     if changed == 0 and #auto == 0 then
-        return m.name .. ' missions are already done through ' ..
-            (done > 0 and (steps[done].number .. ' ' .. steps[done].name) or 'none') .. '.'
+        return L(m.name .. ' missions are already done through ' ..
+            (done > 0 and (steps[done].number .. ' ' .. steps[done].name) or 'none') .. '.',
+            m.ja .. 'のミッションは' .. (lastJa and ('すでに' .. lastJa .. 'まで完了しています。') or 'すでにどれも未完了です。'))
     end
 
     local last = done > 0 and (steps[done].number .. ' ' .. steps[done].name) or 'none'
-    table.insert(auto, 1, m.name .. ' missions: done through ' .. last .. ' (' .. done .. ' of ' .. #steps .. ').')
-    return table.concat(auto, ' ')
+    table.insert(auto, 1, L(m.name .. ' missions: done through ' .. last .. ' (' .. done .. ' of ' .. #steps .. ').',
+        m.ja .. 'のミッション：' .. (lastJa and (lastJa .. 'まで完了') or '完了なし') .. '（' .. #steps .. '個中' .. done ..
+        '個）。'))
+    return finish(auto)
 end
 
 -- ---------------------------------------------------------------------------------------------- nation and fame
 function edits.nation(player, word)
     local n = tonumber(word)
     if n == nil or NATIONS[n] == nil then
-        return nil, "A nation is San d'Oria (0), Bastok (1) or Windurst (2)."
+        return nil, L("A nation is San d'Oria (0), Bastok (1) or Windurst (2).",
+            '所属国はサンドリア（0）、バストゥーク（1）、ウィンダス（2）のどれかです。')
     end
 
     local old = player:getNation()
     if n == old then
-        return 'You already serve ' .. NATIONS[n] .. '.'
+        return L('You already serve ' .. NATIONS[n] .. '.', 'すでに' .. NATIONS_JA[n] .. 'に所属しています。')
     end
 
     if NATIONS[old] and not bypassing then
         local status = 0
         pcall(function() status = player:getMissionStatus(old) or 0 end)
         if player:getCurrentMission(old) ~= MISSION_NONE or status ~= 0 then
-            return need('You have a ' .. NATIONS[old] .. ' mission under way: the game changes allegiance only ' ..
-                'between missions. Finish or reset it in Missions first.')
+            return need(L('You have a ' .. NATIONS[old] .. ' mission under way: the game changes allegiance only ' ..
+                'between missions. Finish or reset it in Missions first.',
+                NATIONS_JA[old] .. 'のミッションが進行中です：所属国はミッションの合間にしか変えられません。先に' ..
+                '「所属国・ミッション」タブで完了にするか、元に戻してください。'))
         end
     end
 
     player:setNation(n)
     local cost = ({ [1] = 40000, [2] = 12000, [3] = 4000 })[player:getRank(n)]
-    local did = { 'Allegiance ' .. (NATIONS[old] or '?') .. ' -> ' .. NATIONS[n] ..
-        (cost and (' (the game charges ' .. comma(cost) .. ' gil at that rank; not charged here).') or '.') }
+    local did = { L('Allegiance ' .. (NATIONS[old] or '?') .. ' -> ' .. NATIONS[n] ..
+        (cost and (' (the game charges ' .. comma(cost) .. ' gil at that rank; not charged here).') or '.'),
+        '所属国：' .. (NATIONS_JA[old] or '?') .. ' → ' .. NATIONS_JA[n] ..
+        (cost and ('（このランクではゲーム内で' .. comma(cost) .. 'ギルかかりますが、ここでは差し引きません）。') or '。')) }
     if (player:getRankPoints() or 0) > 0 then
         player:setRankPoints(0)
-        did[#did + 1] = 'Rank points reset to 0, as a change of allegiance does.'
+        did[#did + 1] = L('Rank points reset to 0, as a change of allegiance does.',
+            'ランクポイントを0に戻しました（所属国を変えたときと同じ）。')
     end
 
     local taken = 0
@@ -1975,16 +2248,17 @@ function edits.nation(player, word)
     end
 
     if taken > 0 then
-        did[#did + 1] = taken .. ' expeditionary force insignia' .. (taken > 1 and 's' or '') ..
-            ' taken away (they end with the allegiance).'
+        did[#did + 1] = L(taken .. ' expeditionary force insignia' .. (taken > 1 and 's' or '') ..
+            ' taken away (they end with the allegiance).',
+            '遠征軍の徽章' .. taken .. '個を削除しました（徽章は所属国を変えると失われます）。')
     end
 
-    return table.concat(did, ' ')
+    return finish(did)
 end
 
 -- Jeuno and Selbina / Rabao follow the three nations, so the four below are the ones set
-local FAME_AREAS = { { 'sandoria', "San d'Oria", 0 }, { 'bastok', 'Bastok', 1 }, { 'windurst', 'Windurst', 2 },
-                     { 'norg', 'Norg', 5 } }
+local FAME_AREAS = { { 'sandoria', "San d'Oria", 0, 'サンドリア' }, { 'bastok', 'Bastok', 1, 'バストゥーク' },
+                     { 'windurst', 'Windurst', 2, 'ウィンダス' }, { 'norg', 'Norg', 5, 'ノーグ' } }
 local FAME_POINTS = { 0, 50, 125, 225, 325, 425, 488, 550, 613 }
 
 local function famePoints()
@@ -2012,23 +2286,25 @@ function edits.fame(player, word, levelWord)
     end
 
     if not area then
-        return nil, "Fame can be set for San d'Oria, Bastok, Windurst and Norg (Jeuno and Selbina / Rabao follow " ..
-            'from the three nations).'
+        return nil, L("Fame can be set for San d'Oria, Bastok, Windurst and Norg (Jeuno and Selbina / Rabao follow " ..
+            'from the three nations).', '名声を設定できるのはサンドリア、バストゥーク、ウィンダス、ノーグです（ジュノと' ..
+            'セルビナ／ラバオの名声は三国の名声で決まります）。')
     end
 
     local level = tonumber(levelWord)
     if level == nil or level < 1 or level > 9 or level ~= math.floor(level) then
-        return nil, 'Fame levels go from 1 to 9.'
+        return nil, L('Fame levels go from 1 to 9.', '名声レベルは1〜9です。')
     end
 
     local old = player:getFame(area[3]) or 0
     if fameLevel(old) == level then
-        return area[2] .. ' fame is already level ' .. level .. '.'
+        return L(area[2] .. ' fame is already level ' .. level .. '.', area[4] .. 'の名声はすでにレベル' .. level .. 'です。')
     end
 
     local points = famePoints()[level]
     player:setFame(area[3], points)
-    return area[2] .. ' fame ' .. old .. ' -> ' .. points .. ' points (level ' .. level .. ').'
+    return L(area[2] .. ' fame ' .. old .. ' -> ' .. points .. ' points (level ' .. level .. ').',
+        area[4] .. 'の名声 ' .. old .. ' → ' .. points .. 'ポイント（名声レベル' .. level .. '）')
 end
 
 -- ---------------------------------------------------------------------------------------------- key items, titles
@@ -2046,13 +2322,15 @@ function edits.ki(player, idWord, onoff)
     local id = tonumber(idWord)
     local name = id and enumName(xi.keyItem, id)
     if not name then
-        return nil, 'Unknown key item ' .. tostring(idWord) .. '.'
+        return nil, L('Unknown key item ' .. tostring(idWord) .. '.', '不明なだいじなものです：' .. tostring(idWord))
     end
 
     local on = onoff ~= 'off'
     local label = "'" .. pretty(name:lower()) .. "'"
+    local jaLabel = q(tok('ki', id, pretty(name:lower())))
     if player:hasKeyItem(id) == on then
-        return 'Key item ' .. label .. (on and ' is already held.' or ' is not held.')
+        return L('Key item ' .. label .. (on and ' is already held.' or ' is not held.'),
+            'だいじなもの' .. jaLabel .. (on and 'はすでに持っています。' or 'は持っていません。'))
     end
 
     if on then
@@ -2061,51 +2339,61 @@ function edits.ki(player, idWord, onoff)
         player:delKeyItem(id)
     end
 
-    return 'Key item ' .. label .. (on and ' given.' or ' taken away.')
+    return L('Key item ' .. label .. (on and ' given.' or ' taken away.'),
+        'だいじなもの' .. jaLabel .. (on and 'を入手しました。' or 'を削除しました。'))
 end
 
 function edits.title(player, idWord, what)
     local id = tonumber(idWord)
     local name = id and enumName(xi.title, id)
     if not name or id == 0 then
-        return nil, 'Unknown title ' .. tostring(idWord) .. '.'
+        return nil, L('Unknown title ' .. tostring(idWord) .. '.', '不明な称号です：' .. tostring(idWord))
     end
 
     local label = "'" .. pretty(name:lower()) .. "'"
+    local jaLabel = q(tok('ti', id, pretty(name:lower())))
     local did = {}
     if not player:hasTitle(id) then
         player:addTitle(id)
-        did[#did + 1] = 'Title ' .. label .. ' earned.'
+        did[#did + 1] = L('Title ' .. label .. ' earned.', '称号' .. jaLabel .. 'を獲得しました。')
     end
 
     if what == 'show' and player:getTitle() ~= id then
         player:setTitle(id)
-        did[#did + 1] = 'Shown title set to ' .. label .. '.'
+        did[#did + 1] = L('Shown title set to ' .. label .. '.', '表示する称号を' .. jaLabel .. 'にしました。')
     end
 
     if #did == 0 then
-        return 'Title ' .. label .. (what == 'show' and ' is already shown.' or ' is already earned.')
+        return L('Title ' .. label .. (what == 'show' and ' is already shown.' or ' is already earned.'),
+            '称号' .. jaLabel .. (what == 'show' and 'はすでに表示しています。' or 'はすでに獲得しています。'))
     end
 
-    return table.concat(did, ' ')
+    return finish(did)
 end
 
 -- ---------------------------------------------------------------------------------------------- points, merits
 -- The point balances of the era (char_points, as the server names them for get/setCurrency), up to 9,999,999.
 local POINTS = {
-    { 'sandoria_cp', "San d'Oria conquest points", 'BASE' }, { 'bastok_cp', 'Bastok conquest points', 'BASE' },
-    { 'windurst_cp', 'Windurst conquest points', 'BASE' }, { 'imperial_standing', 'Imperial Standing', 'TOAU' },
-    { 'leujaoam_assault_point', 'Leujaoam assault points', 'TOAU' },
-    { 'mamool_assault_point', 'Mamool Ja assault points', 'TOAU' },
-    { 'lebros_assault_point', 'Lebros assault points', 'TOAU' },
-    { 'periqia_assault_point', 'Periqia assault points', 'TOAU' },
-    { 'ilrusi_assault_point', 'Ilrusi assault points', 'TOAU' },
-    { 'nyzul_isle_assault_point', 'Nyzul Isle assault points', 'TOAU' }, { 'zeni_point', 'Zeni', 'TOAU' },
-    { 'guild_fishing', 'Fishing guild points', 'BASE' }, { 'guild_woodworking', 'Woodworking guild points', 'BASE' },
-    { 'guild_smithing', 'Smithing guild points', 'BASE' }, { 'guild_goldsmithing', 'Goldsmithing guild points', 'BASE' },
-    { 'guild_weaving', 'Clothcraft guild points', 'BASE' }, { 'guild_leathercraft', 'Leathercraft guild points', 'BASE' },
-    { 'guild_bonecraft', 'Bonecraft guild points', 'BASE' }, { 'guild_alchemy', 'Alchemy guild points', 'BASE' },
-    { 'guild_cooking', 'Cooking guild points', 'BASE' },
+    { 'sandoria_cp', "San d'Oria conquest points", 'BASE', 'サンドリアのコンクェストポイント' },
+    { 'bastok_cp', 'Bastok conquest points', 'BASE', 'バストゥークのコンクェストポイント' },
+    { 'windurst_cp', 'Windurst conquest points', 'BASE', 'ウィンダスのコンクェストポイント' },
+    { 'imperial_standing', 'Imperial Standing', 'TOAU', '皇国軍戦績' },
+    { 'leujaoam_assault_point', 'Leujaoam assault points', 'TOAU', 'ルジャワン霊窟のアサルト戦績' },
+    { 'mamool_assault_point', 'Mamool Ja assault points', 'TOAU', 'マムージャ兵訓練所のアサルト戦績' },
+    { 'lebros_assault_point', 'Lebros assault points', 'TOAU', 'レベロス風穴のアサルト戦績' },
+    { 'periqia_assault_point', 'Periqia assault points', 'TOAU', 'ペリキアのアサルト戦績' },
+    { 'ilrusi_assault_point', 'Ilrusi assault points', 'TOAU', 'イルルシ環礁のアサルト戦績' },
+    { 'nyzul_isle_assault_point', 'Nyzul Isle assault points', 'TOAU', 'ナイズル島のアサルト戦績' },
+    { 'zeni_point', 'Zeni', 'TOAU', 'ゼニ' },
+    { 'guild_fishing', 'Fishing guild points', 'BASE', '釣りギルドポイント' },
+    { 'guild_woodworking', 'Woodworking guild points', 'BASE', '木工ギルドポイント' },
+    { 'guild_smithing', 'Smithing guild points', 'BASE', '鍛冶ギルドポイント' },
+    { 'guild_goldsmithing', 'Goldsmithing guild points', 'BASE', '彫金ギルドポイント' },
+    { 'guild_weaving', 'Clothcraft guild points', 'BASE', '裁縫ギルドポイント' },
+    { 'guild_leathercraft', 'Leathercraft guild points', 'BASE', '革細工ギルドポイント' },
+    { 'guild_bonecraft', 'Bonecraft guild points', 'BASE', '骨細工ギルドポイント' },
+    { 'guild_alchemy', 'Alchemy guild points', 'BASE', '錬金術ギルドポイント' },
+    { 'guild_cooking', 'Cooking guild points', 'BASE', '調理ギルドポイント' },
 }
 local POINTS_MAX = 9999999
 
@@ -2122,21 +2410,23 @@ function edits.points(player, column, value)
     end
 
     if not info then
-        return nil, tostring(column) .. " isn't a point balance of this world's era."
+        return nil, L(tostring(column) .. " isn't a point balance of this world's era.",
+            tostring(column) .. ' は、この時代設定のポイントではありません。')
     end
 
     local amount = tonumber(value)
     if amount == nil or amount < 0 or amount > POINTS_MAX or amount ~= math.floor(amount) then
-        return nil, 'Points go from 0 to ' .. comma(POINTS_MAX) .. '.'
+        return nil, L('Points go from 0 to ' .. comma(POINTS_MAX) .. '.', 'ポイントは0〜' .. comma(POINTS_MAX) .. 'です。')
     end
 
     local old = player:getCurrency(column) or 0
     if old == amount then
-        return info[2] .. ' are already ' .. comma(amount) .. '.'
+        return L(info[2] .. ' are already ' .. comma(amount) .. '.', info[4] .. 'はすでに' .. comma(amount) .. 'です。')
     end
 
     player:setCurrency(column, amount)
-    return info[2] .. ' ' .. comma(old) .. ' -> ' .. comma(amount) .. '.'
+    return L(info[2] .. ' ' .. comma(old) .. ' -> ' .. comma(amount) .. '.',
+        info[4] .. ' ' .. comma(old) .. ' → ' .. comma(amount))
 end
 
 local function maxMerits()
@@ -2146,20 +2436,22 @@ end
 function edits.merits(player, value)
     local n, cap = tonumber(value), maxMerits()
     if n == nil or n < 0 or n > cap or n ~= math.floor(n) then
-        return nil, 'Unspent merit points go from 0 to ' .. cap .. ' in this world (map.lua MAX_MERIT_POINTS).'
+        return nil, L('Unspent merit points go from 0 to ' .. cap .. ' in this world (map.lua MAX_MERIT_POINTS).',
+            'このワールドの未使用メリットポイントは0〜' .. cap .. 'です（map.lua の MAX_MERIT_POINTS）。')
     end
 
     local old = player:getMeritCount() or 0
     if n == old then
-        return 'Unspent merit points are already ' .. n .. '.'
+        return L('Unspent merit points are already ' .. n .. '.', '未使用のメリットポイントはすでに' .. n .. 'です。')
     end
 
     if n > old and highestJobLevel(player) < maxLevel() and not bypassing then
-        return need('Merit points are earned at level ' .. maxLevel() .. ': none of your jobs is there yet.')
+        return need(L('Merit points are earned at level ' .. maxLevel() .. ': none of your jobs is there yet.',
+            'メリットポイントはレベル' .. maxLevel() .. 'から稼げます：まだそのレベルのジョブがありません。'))
     end
 
     player:setMerits(n)
-    return 'Unspent merit points ' .. old .. ' -> ' .. n .. '.'
+    return L('Unspent merit points ' .. old .. ' -> ' .. n .. '.', '未使用のメリットポイント ' .. old .. ' → ' .. n)
 end
 
 -- ---------------------------------------------------------------------------------------------- feature unlocks
@@ -2303,6 +2595,22 @@ local OUTPOST_ERA = { [17] = 'COP', [18] = 'COP' }
 local RUNIC_PORTALS = { 'Azouph Isle', 'Dvucca Isle', 'Mamool Ja Training Grounds', 'Halvung', 'Ilrusi Atoll', 'Nyzul Isle' }
 local TELE = { RUNIC_PORTAL = 3, HOMEPOINT = 9, SURVIVAL = 10 }
 
+-- a zone by its English name, as a token (the id from xi.zone: "Ru'Lude Gardens" is RULUDE_GARDENS); a name with no
+-- such zone stays in English
+local function zoneTok(name)
+    if cur ~= 'ja' then
+        return name
+    end
+
+    local key = (name:gsub("[%[%]'%-#]", ''):gsub('%s+', '_'):upper())
+    local id = type(xi.zone) == 'table' and xi.zone[key]
+    if type(id) ~= 'number' then
+        return name
+    end
+
+    return tok('zone', id, name)
+end
+
 local function teleType(name)
     return xi.teleport and xi.teleport.type and xi.teleport.type[name] or TELE[name]
 end
@@ -2341,8 +2649,9 @@ local function resize(player, bag, size, label)
 
     local cut = itemsPast(player, bag, size)
     if #cut > 0 then
-        return false, string.format('The %s has items in slot %s, past the new size %d: move or remove them first.',
-            label, table.concat(cut, ', '), size)
+        return false, L(string.format('The %s has items in slot %s, past the new size %d: move or remove them first.',
+            label, table.concat(cut, ', '), size), string.format('%sの%s番の枠にアイテムがあり、新しいサイズ%dを超えて' ..
+            'います。先に移動するか、削除してください。', BAGS[bag].ja, table.concat(cut, '、'), size))
     end
 
     player:changeContainerSize(bag, size - old)    -- the server takes the difference
@@ -2352,7 +2661,8 @@ end
 function edits.gobbiebag(player, value)
     local parts = tonumber(value)
     if parts == nil or parts < 0 or parts > #GOBBIEBAG or parts ~= math.floor(parts) then
-        return nil, 'The Gobbiebag has ' .. #GOBBIEBAG .. ' parts.'
+        return nil, L('The Gobbiebag has ' .. #GOBBIEBAG .. ' parts.', 'ゴブリンのかばんのクエストは、その1〜その' ..
+            #GOBBIEBAG .. 'です。')
     end
 
     local ids = xi.quest.id.jeuno or {}
@@ -2365,8 +2675,10 @@ function edits.gobbiebag(player, value)
 
     local jeuno = player:getFameLevel(3)
     if fameNeeded > jeuno and not bypassing then
-        return need('Those Gobbiebag parts need Jeuno fame level ' .. fameNeeded .. ' (you are at ' .. jeuno ..
-            "; Jeuno fame follows San d'Oria, Bastok and Windurst).")
+        return need(L('Those Gobbiebag parts need Jeuno fame level ' .. fameNeeded .. ' (you are at ' .. jeuno ..
+            "; Jeuno fame follows San d'Oria, Bastok and Windurst).",
+            'それらのゴブリンのかばんのクエストには、ジュノの名声レベル' .. fameNeeded .. 'が必要です（今は' .. jeuno ..
+            '。ジュノの名声はサンドリア、バストゥーク、ウィンダスの名声で決まります）。'))
     end
 
     local size = math.max(setting('START_INVENTORY', BAG_MIN), BAG_MIN + 5 * parts)
@@ -2375,7 +2687,7 @@ function edits.gobbiebag(player, value)
     if ok == false then
         return nil, old
     elseif ok then
-        did[#did + 1] = 'Inventory ' .. old .. ' -> ' .. size .. ' slots.'
+        did[#did + 1] = L('Inventory ' .. old .. ' -> ' .. size .. ' slots.', 'かばん：' .. old .. ' → ' .. size .. '枠。')
     end
 
     local satchel = player:getContainerSize(5) or 0
@@ -2384,7 +2696,8 @@ function edits.gobbiebag(player, value)
         if sok == false then
             return nil, sold
         elseif sok then
-            did[#did + 1] = 'Mog Satchel ' .. sold .. ' -> ' .. size .. ' slots.'
+            did[#did + 1] = L('Mog Satchel ' .. sold .. ' -> ' .. size .. ' slots.',
+                'モグサッチェル：' .. sold .. ' → ' .. size .. '枠。')
         end
     end
 
@@ -2404,31 +2717,39 @@ function edits.gobbiebag(player, value)
     end
 
     if not changed and #did == 0 then
-        return 'The Gobbiebag is already at ' .. (parts > 0 and ('Part ' .. ROMAN[parts]) or 'no part') .. '.'
+        return L('The Gobbiebag is already at ' .. (parts > 0 and ('Part ' .. ROMAN[parts]) or 'no part') .. '.',
+            parts > 0 and ('ゴブリンのかばんはすでにその' .. parts .. 'まで完了しています。') or
+            'ゴブリンのかばんのクエストはすでにどれも未完了です。')
     end
 
-    table.insert(did, 1, parts > 0 and ('Gobbiebag: Parts I-' .. ROMAN[parts] .. ' complete.') or 'Gobbiebag: no part done.')
+    table.insert(did, 1, L(parts > 0 and ('Gobbiebag: Parts I-' .. ROMAN[parts] .. ' complete.') or 'Gobbiebag: no part done.',
+        (parts == 1 and 'ゴブリンのかばん：その1を完了。') or (parts > 1 and ('ゴブリンのかばん：その1〜その' .. parts ..
+        'を完了。')) or 'ゴブリンのかばん：完了したクエストなし。'))
     if size == setting('START_INVENTORY', BAG_MIN) and #did == 1 then
-        did[#did + 1] = 'This world starts every bag at ' .. size .. ' slots, so the parts change only the quest log.'
+        did[#did + 1] = L('This world starts every bag at ' .. size .. ' slots, so the parts change only the quest log.',
+            'このワールドのかばんは最初から' .. size .. '枠あるため、変わるのはクエストの記録だけです。')
     end
 
-    return table.concat(did, ' ')
+    return finish(did)
 end
 
 function edits.sack(player, value)
     local size = tonumber(value)
     if size == nil or (size ~= 0 and (size % 5 ~= 0 or size < BAG_MIN or size > BAG_MAX)) then
-        return nil, 'The Mog Sack is not bought (0) or ' .. BAG_MIN .. ' to ' .. BAG_MAX .. ' slots, in steps of 5.'
+        return nil, L('The Mog Sack is not bought (0) or ' .. BAG_MIN .. ' to ' .. BAG_MAX .. ' slots, in steps of 5.',
+            'モグサックは未購入（0）か、' .. BAG_MIN .. '〜' .. BAG_MAX .. '枠（5枠単位）です。')
     end
 
     local old = player:getContainerSize(6) or 0
     if size == old then
-        return 'The Mog Sack is already ' .. (size > 0 and (size .. ' slots') or 'not bought') .. '.'
+        return L('The Mog Sack is already ' .. (size > 0 and (size .. ' slots') or 'not bought') .. '.',
+            'モグサックはすでに' .. (size > 0 and (size .. '枠') or '未購入') .. 'です。')
     end
 
     local inv = player:getContainerSize(0) or 0
     if size > BAG_MIN and size > inv and not bypassing then
-        return need('The Artisan Moogle grows the Mog Sack only up to the inventory size (' .. inv .. ').')
+        return need(L('The Artisan Moogle grows the Mog Sack only up to the inventory size (' .. inv .. ').',
+            'モーグリがモグサックを広げてくれるのは、かばんのサイズ（' .. inv .. '）までです。'))
     end
 
     local ok, why = resize(player, 6, size, 'Mog Sack')
@@ -2437,10 +2758,12 @@ function edits.sack(player, value)
     end
 
     if old == 0 then
-        return 'Mog Sack bought (' .. size .. ' slots; it costs 9,980 gil in the game, not charged here).'
+        return L('Mog Sack bought (' .. size .. ' slots; it costs 9,980 gil in the game, not charged here).',
+            'モグサックを購入しました（' .. size .. '枠。ゲーム内では9,980ギルかかりますが、ここでは差し引きません）。')
     end
 
-    return 'Mog Sack ' .. (size > 0 and (old .. ' -> ' .. size .. ' slots.') or 'closed.')
+    return L('Mog Sack ' .. (size > 0 and (old .. ' -> ' .. size .. ' slots.') or 'closed.'),
+        size > 0 and ('モグサック：' .. old .. ' → ' .. size .. '枠') or 'モグサックを閉じました。')
 end
 
 local function vanaNow()
@@ -2449,19 +2772,21 @@ end
 
 local function lockerText(expiry)
     if expiry == 0 then
-        return 'never opened'
+        return L('never opened', '未契約')
     elseif expiry == -1 or expiry < vanaNow() then
-        return 'opened, lease run out'
+        return L('opened, lease run out', '契約期限切れ')
     elseif expiry >= INT_MAX then
-        return 'leased for good'
+        return L('leased for good', '無期限で契約中')
     end
 
-    return 'leased for ' .. math.floor((expiry - vanaNow()) / 86400) .. ' more days'
+    local days = math.floor((expiry - vanaNow()) / 86400)
+    return L('leased for ' .. days .. ' more days', '契約中（残り' .. days .. '日）')
 end
 
 function edits.locker(player, state, days, access)
     if not tagInEra('TOAU') then
-        return nil, 'The Mog Locker came with Treasures of Aht Urhgan, which is off in this world.'
+        return nil, L('The Mog Locker came with Treasures of Aht Urhgan, which is off in this world.',
+            'モグロッカーはアトルガンの秘宝で追加されたもので、このワールドではオフになっています。')
     end
 
     local old = player:getCharVar(LOCKER_EXPIRY_VAR) or 0
@@ -2476,57 +2801,63 @@ function edits.locker(player, state, days, access)
         else
             local d = tonumber(days)
             if d == nil or d < 1 or d > 9999 then
-                return nil, 'A lease runs 1 to 9999 days (or for good).'
+                return nil, L('A lease runs 1 to 9999 days (or for good).', '契約期間は1〜9999日（または無期限）です。')
             end
 
             new = math.min(INT_MAX, vanaNow() + math.floor(d) * 86400)
         end
     else
-        return nil, 'The Mog Locker is closed, expired or leased.'
+        return nil, L('The Mog Locker is closed, expired or leased.', 'モグロッカーの状態は未契約・期限切れ・契約中のどれかです。')
     end
 
     local did = {}
     if new == 0 then
         local ok, why = resize(player, 4, 0, 'Mog Locker')
         if ok == false then
-            return nil, 'The Mog Locker still holds items: move or remove them first.'
+            return nil, L('The Mog Locker still holds items: move or remove them first.',
+                'モグロッカーにまだアイテムがあります：先に移動するか、削除してください。')
         end
 
         player:setCharVar(LOCKER_ACCESS_VAR, 0)
     elseif (player:getContainerSize(4) or 0) == 0 then
         resize(player, 4, 30, 'Mog Locker')
-        did[#did + 1] = 'Mog Locker opened (30 slots).'
+        did[#did + 1] = L('Mog Locker opened (30 slots).', 'モグロッカーを開けました（30枠）。')
     end
 
     if new ~= old then
         player:setCharVar(LOCKER_EXPIRY_VAR, new)
-        table.insert(did, 1, 'Mog Locker ' .. lockerText(old) .. ' -> ' .. lockerText(new) .. '.')
+        table.insert(did, 1, L('Mog Locker ' .. lockerText(old) .. ' -> ' .. lockerText(new) .. '.',
+            'モグロッカー：' .. lockerText(old) .. ' → ' .. lockerText(new) .. '。'))
     end
 
     local a = tonumber(access)
     if a ~= nil and new ~= 0 then
         if a ~= 0 and a ~= 1 then
-            return nil, 'Locker access is Al Zahbi only (0) or all areas (1).'
+            return nil, L('Locker access is Al Zahbi only (0) or all areas (1).',
+                'モグロッカーの利用範囲は「アルザビのみ」（0）か「全エリア」（1）です。')
         end
 
         if a ~= (player:getCharVar(LOCKER_ACCESS_VAR) or 0) then
             player:setCharVar(LOCKER_ACCESS_VAR, a)
-            did[#did + 1] = 'Mog Locker access: ' .. (a == 1 and 'all areas.' or 'Al Zahbi only.')
+            did[#did + 1] = L('Mog Locker access: ' .. (a == 1 and 'all areas.' or 'Al Zahbi only.'),
+                'モグロッカーの利用範囲：' .. (a == 1 and '全エリア。' or 'アルザビのみ。'))
         end
     end
 
     if #did == 0 then
-        return 'The Mog Locker is already ' .. lockerText(new) .. '.'
+        return L('The Mog Locker is already ' .. lockerText(new) .. '.', 'モグロッカーはすでに' .. lockerText(new) .. 'です。')
     end
 
-    return table.concat(did, ' ')
+    return finish(did)
 end
 
 -- "<what> <which|all> on": opens a warp or an attachment. Off can't be done live.
 local function openList(player, onoff, what, list, has, add, label)
     if onoff == 'off' then
-        return nil, 'Closing ' .. what .. " again can't be done while you are logged in (the server has no way to " ..
-            'take one back live). Use the desktop app with the world stopped.'
+        return nil, L('Closing ' .. what .. " again can't be done while you are logged in (the server has no way to " ..
+            'take one back live). Use the desktop app with the world stopped.',
+            what .. 'をログイン中に閉じることはできません（サーバーにはその場で取り消す方法がありません）。ワールドを' ..
+            '止めてデスクトップアプリを使ってください。')
     end
 
     local opened = {}
@@ -2540,9 +2871,15 @@ local function openList(player, onoff, what, list, has, add, label)
     return opened
 end
 
-local function opened(list, all, noun, verb)
+-- nounJa and verbJa: 'アウトポストワープ', '開放' (the Japanese has no plural)
+local function opened(list, all, noun, verb, nounJa, verbJa)
     if #list == 0 then
-        return 'Already ' .. verb .. ': nothing to do.'
+        return L('Already ' .. verb .. ': nothing to do.', 'すべて' .. verbJa .. '済みです（変更なし）。')
+    end
+
+    if cur == 'ja' then
+        local what = (all and #list > 3) and ('この時代設定の全' .. #list .. '件') or table.concat(list, '、')
+        return nounJa .. 'を' .. verbJa .. '：' .. what .. '。'
     end
 
     local what = (all and #list > 3) and ('all ' .. #list .. ' of the era') or table.concat(list, ', ')
@@ -2552,7 +2889,7 @@ end
 function edits.outpost(player, which, onoff)
     local nation = player:getNation()
     if nation < 0 or nation > 2 then
-        return nil, 'You have no nation, so no outpost warps.'
+        return nil, L('You have no nation, so no outpost warps.', '所属国がないため、アウトポストワープはありません。')
     end
 
     local list = {}
@@ -2564,10 +2901,11 @@ function edits.outpost(player, which, onoff)
     end
 
     if #list == 0 then
-        return nil, "There is no outpost " .. tostring(which) .. " in this world's era."
+        return nil, L("There is no outpost " .. tostring(which) .. " in this world's era.",
+            'この時代設定には、アウトポスト ' .. tostring(which) .. ' はありません。')
     end
 
-    local done, why = openList(player, onoff, 'an outpost warp', list,
+    local done, why = openList(player, onoff, L('an outpost warp', 'アウトポストワープ'), list,
         function(r) return player:hasTeleport(nation, r + 5) end,
         function(r) player:addTeleport(nation, r + 5) end,
         function(r) return OUTPOSTS[r + 1] end)
@@ -2575,12 +2913,13 @@ function edits.outpost(player, which, onoff)
         return nil, why
     end
 
-    return opened(done, which == 'all', 'Outpost warp', 'opened')
+    return opened(done, which == 'all', 'Outpost warp', 'opened', 'アウトポストワープ', '開放')
 end
 
 function edits.runic(player, which, onoff)
     if not tagInEra('TOAU') then
-        return nil, 'Runic portals came with Treasures of Aht Urhgan, which is off in this world.'
+        return nil, L('Runic portals came with Treasures of Aht Urhgan, which is off in this world.',
+            '移送の幻灯はアトルガンの秘宝で追加されたもので、このワールドではオフになっています。')
     end
 
     local list = {}
@@ -2591,19 +2930,19 @@ function edits.runic(player, which, onoff)
     end
 
     if #list == 0 then
-        return nil, 'There is no runic portal ' .. tostring(which) .. '.'
+        return nil, L('There is no runic portal ' .. tostring(which) .. '.', '移送の幻灯 ' .. tostring(which) .. ' はありません。')
     end
 
     local t = teleType('RUNIC_PORTAL')
-    local done, why = openList(player, onoff, 'a runic portal', list,
+    local done, why = openList(player, onoff, L('a runic portal', '移送の幻灯'), list,
         function(n) return player:hasTeleport(t, n) end,
         function(n) player:addTeleport(t, n) end,
-        function(n) return RUNIC_PORTALS[n] end)
+        function(n) return L(RUNIC_PORTALS[n], ({ 'アズーフ島', 'ドゥブッカ島' })[n] or zoneTok(RUNIC_PORTALS[n])) end)
     if not done then
         return nil, why
     end
 
-    return opened(done, which == 'all', 'Runic portal', 'attuned')
+    return opened(done, which == 'all', 'Runic portal', 'attuned', '移送の幻灯', '登録')
 end
 
 function edits.homepoint(player, which, onoff)
@@ -2615,19 +2954,23 @@ function edits.homepoint(player, which, onoff)
     end
 
     if #list == 0 then
-        return nil, 'There is no Home Point ' .. tostring(which) .. " in this world's era."
+        return nil, L('There is no Home Point ' .. tostring(which) .. " in this world's era.",
+            'この時代設定には、ホームポイント ' .. tostring(which) .. ' はありません。')
     end
 
     local t = teleType('HOMEPOINT')
-    local done, why = openList(player, onoff, 'a Home Point', list,
+    local done, why = openList(player, onoff, L('a Home Point', 'ホームポイント'), list,
         function(hp) return player:hasTeleport(t, hp[1] % 32, math.floor(hp[1] / 32)) end,
         function(hp) player:addTeleport(t, hp[1] % 32, math.floor(hp[1] / 32)) end,
-        function(hp) return hp[2] end)
+        function(hp)
+            local place, number = hp[2]:match('^(.-)%s+(#%d+)$')   -- "Port Jeuno #2": the zone, then its number
+            return L(hp[2], place and (zoneTok(place) .. ' ' .. number) or zoneTok(hp[2]))
+        end)
     if not done then
         return nil, why
     end
 
-    return opened(done, which == 'all', 'Home Point warp', 'registered')
+    return opened(done, which == 'all', 'Home Point warp', 'registered', 'ホームポイント', '登録')
 end
 
 function edits.guide(player, which, onoff)
@@ -2639,24 +2982,26 @@ function edits.guide(player, which, onoff)
     end
 
     if #list == 0 then
-        return nil, 'There is no Survival Guide ' .. tostring(which) .. " in this world's era."
+        return nil, L('There is no Survival Guide ' .. tostring(which) .. " in this world's era.",
+            'この時代設定には、サバイバルガイド ' .. tostring(which) .. ' はありません。')
     end
 
     local t = teleType('SURVIVAL')
-    local done, why = openList(player, onoff, 'a Survival Guide', list,
+    local done, why = openList(player, onoff, L('a Survival Guide', 'サバイバルガイド'), list,
         function(g) return player:hasTeleport(t, g[2], g[1]) end,
         function(g) player:addTeleport(t, g[2], g[1]) end,
-        function(g) return g[3] end)
+        function(g) return zoneTok(g[3]) end)
     if not done then
         return nil, why
     end
 
-    return opened(done, which == 'all', 'Survival Guide', 'registered')
+    return opened(done, which == 'all', 'Survival Guide', 'registered', 'サバイバルガイド', '登録')
 end
 
 function edits.attachment(player, which, onoff)
     if not tagInEra('TOAU') then
-        return nil, 'Automatons came with Treasures of Aht Urhgan, which is off in this world.'
+        return nil, L('Automatons came with Treasures of Aht Urhgan, which is off in this world.',
+            'オートマトンはアトルガンの秘宝で追加されたもので、このワールドではオフになっています。')
     end
 
     local list = {}
@@ -2667,22 +3012,24 @@ function edits.attachment(player, which, onoff)
     end
 
     if #list == 0 then
-        return nil, 'There is no attachment ' .. tostring(which) .. " in this world's era."
+        return nil, L('There is no attachment ' .. tostring(which) .. " in this world's era.",
+            'この時代設定には、アタッチメント ' .. tostring(which) .. ' はありません。')
     end
 
     if onoff ~= 'off' and not hasJob(player, 18) and not bypassing then
-        return need("You aren't a Puppetmaster yet: attachments are unlocked by trading them as one.")
+        return need(L("You aren't a Puppetmaster yet: attachments are unlocked by trading them as one.",
+            'まだからくり士を取得していません：アタッチメントはからくり士がトレードして解放するものです。'))
     end
 
-    local done, why = openList(player, onoff, 'an attachment', list,
+    local done, why = openList(player, onoff, L('an attachment', 'アタッチメント'), list,
         function(a) return player:hasAttachment(a[1]) end,
         function(a) player:unlockAttachment(a[1]) end,
-        function(a) return pretty(a[2]) end)
+        function(a) return L(pretty(a[2]), q(tok('it', a[1], pretty(a[2])))) end)
     if not done then
         return nil, why
     end
 
-    return opened(done, which == 'all', 'Automaton attachment', 'unlocked')
+    return opened(done, which == 'all', 'Automaton attachment', 'unlocked', 'オートマトンのアタッチメント', '解放')
 end
 
 -- a list sent as lines of one kind, each short enough for the chat (the add-on joins them)
@@ -2815,7 +3162,9 @@ function queries.missions(player, logWord)
 
     local parts = { 'log=' .. log }
     for i, st in ipairs(steps) do
-        parts[#parts + 1] = i .. ':' .. (player:hasCompletedMission(log, st.id) and 1 or 0) .. ':' .. st.number .. ':' .. st.name
+        -- (in Japanese the name is a token, so the add-on shows the client's name for this mission id)
+        parts[#parts + 1] = i .. ':' .. (player:hasCompletedMission(log, st.id) and 1 or 0) .. ':' .. st.number .. ':' ..
+            tok('m', log .. ':' .. st.id, st.name)
     end
 
     listLines(player, 'ms', parts)
@@ -2908,6 +3257,7 @@ command.onTrigger = function(player, ...)
     end
 
     local action = string.lower(words[1] or 'hello')
+    cur = langOf(player)                  -- every text of this answer in the language of this player
     local code, why = refusal(player)
     if code then
         line(player, 'refused|' .. code .. '|' .. why)
@@ -2916,6 +3266,12 @@ command.onTrigger = function(player, ...)
 
     if action == 'hello' then
         line(player, 'hello|' .. VERSION .. '|private')
+    elseif action == 'lang' then
+        -- "lang ja|en": this player's language from now on (anything else is English)
+        cur = string.lower(words[2] or '') == 'ja' and 'ja' or 'en'
+        langs[player:getID()] = cur ~= 'en' and cur or nil
+        line(player, 'lang|' .. cur)
+        line(player, 'end|lang')
     elseif action == 'state' then
         sendState(player)
     elseif action == 'query' then
@@ -2937,7 +3293,8 @@ command.onTrigger = function(player, ...)
         local ok, did, err, extra = pcall(edits[action], player, (table.unpack or unpack)(words, 2))
         bypassing = false
         if not ok then
-            line(player, 'error|Something went wrong on the server; nothing more was changed.')
+            line(player, 'error|' .. L('Something went wrong on the server; nothing more was changed.',
+                'サーバーで問題が起きました。これ以上は何も変更していません。'))
             print('[xifedit] ' .. tostring(did))
         elseif did then
             for _, more in ipairs(extra or {}) do
@@ -2965,5 +3322,6 @@ m.worldIsPrivate = worldIsPrivate
 m.command = command
 m.edits = edits
 m.paths = paths
+m.line = line                         -- (the Japanese escaping and splitting on their own)
 
 return m
