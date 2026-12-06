@@ -20,7 +20,7 @@ require('modules/module_utils')
 
 local m = {} -- (a plain table: this file overrides nothing)
 
-local VERSION = '2.5.0'
+local VERSION = '2.5.1'
 local PREFIX = 'xifedit:'
 local COOP_CONFIG = 'modules/custom/lua/coop_config.lua'     -- written by the launcher at every PLAY
 
@@ -712,6 +712,9 @@ end
 -- The server's Lua can't see an item's stack size, so it comes from the world's own item table (sql/item_basic.sql,
 -- read once): id -> { name, type, stack, flags } (type and flags as the file writes them: '@USABLE_TYPE', '@FLAG_EX | ...').
 local paths = { items = 'sql/item_basic.sql', spells = 'sql/spell_list.sql' }
+-- getStorageItem(container, slot, equipID): equipID 255 is "the item in that slot of that container"; any other value
+-- is an equipment slot (0 = main hand) and the container and slot are not looked at
+local IN_BAG = 255
 local itemTable = nil
 
 local function loadItems()
@@ -925,14 +928,10 @@ function edits.remove(player, bag, slot, id)
         return nil, L('Pick an item in one of your bags.', 'かばん類にあるアイテムを選んでください。')
     end
 
-    local item = nil
-    for _, args in ipairs({ { bag, slot, 0 }, { bag, slot } }) do
-        local ok, found = pcall(function() return player:getStorageItem((table.unpack or unpack)(args)) end)
-        if ok and found then
-            item = found
-            break
-        end
-    end
+    -- (2.5.1) equipID 255 reads the bag's slot; until 2.5.0 this asked with 0, which is the main hand's gear, so every
+    -- removal was refused as "moved" (lua_base_entity.cpp getStorageItem)
+    local okGet, found = pcall(function() return player:getStorageItem(bag, slot, IN_BAG) end)
+    local item = okGet and found or nil
 
     local okId, itemId = pcall(function() return item and item:getID() end)
     if not okId or itemId ~= id then
@@ -2633,7 +2632,7 @@ end
 local function itemsPast(player, bag, size)
     local cut = {}
     for slot = size + 1, BAG_MAX do
-        if player:getStorageItem(bag, slot, 0) then
+        if player:getStorageItem(bag, slot, IN_BAG) then
             cut[#cut + 1] = slot
         end
     end

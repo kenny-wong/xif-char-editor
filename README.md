@@ -12,6 +12,9 @@ It also comes as a window **inside the game**: an Ashita add-on that edits your 
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
 
+**New in 2.5.1**
+- Fixed: removing an item from the bags in the game (the in-game editor, and the Bags tab while you play) was always refused as "no longer in that slot", and shrinking a bag could say slots were full. The server half read the main hand's gear instead of the bag's slot. Needs the server half 2.5.1 in the world: **Restart map server** on the bar at the top (between games), or STOP and PLAY.
+
 **New in 2.5.0**
 - **Restart buttons when something runs old code.** A bar at the top offers **Restart editor** when the editor's files on this PC are newer than the copy running (it starts again on them in a few seconds and the page reloads; pending changes stay), and **Restart map server** when the world runs an older server half of the in-game editor than this editor carries (it puts the new one in, then asks the XI Forever launcher to restart the map server, the way the World monitor's Server tab does). The launcher restarts it between games only: while you're in the game, quit first (the map server stays up), or STOP and PLAY. **Later** hides a bar until the page is opened again.
 - **Bigger tiles on bigger screens.** The Bags tab picks the largest tiles (and text and icons) that still show every item of the bag on one screen.

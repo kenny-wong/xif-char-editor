@@ -229,8 +229,10 @@ class ServerModuleTests(unittest.TestCase):
                 function p:delLearnedWeaponskill(w) self.ws[w] = nil end
                 local add = p.addSpell
                 function p:addSpell(sp, opts) self.spellCalls = self.spellCalls + 1; self.lastOpts = opts; add(self, sp) end
-                function p:getStorageItem(bag, slot)
-                    local s = self.stored[bag .. ':' .. slot]
+                p.mainHand = { id = 17440, qty = 1 }               -- (what equipID 0 reads, as in the game)
+                function p:getStorageItem(bag, slot, equipID)
+                    -- as lua_base_entity.cpp: 255 reads the bag's slot, anything else an equipment slot (0 = main)
+                    local s = equipID == 255 and self.stored[bag .. ':' .. slot] or (equipID == 0 and self.mainHand) or nil
                     if not s then return nil end
                     return { getID = function() return s.id end, getQuantity = function() return s.qty end }
                 end
