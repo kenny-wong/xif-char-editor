@@ -12,6 +12,10 @@ It also comes as a window **inside the game**: an Ashita add-on that edits your 
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
 
+**New in 2.6.0**
+- **Picking on the Bags tab:** drag a box over items to pick them (start on a picked item to unpick); a box on each group's header picks the whole group; the keyboard moves through the bag (Up/Down down the list, Left/Right across the columns), Space picks, Shift+arrow picks on the way, Ctrl+A picks the bag, Esc clears, Delete removes the picked items. The item window follows the keyboard too.
+- The remove buttons are bigger and right above the items: a row with **All**, the count, **Remove N picked** and **Clear**; each item's own remove button is bigger.
+
 **New in 2.5.3**
 - Fixed: with several stacks of one item, removing one in the game could take from another stack of it (the server's `delItem` takes from the first stack it finds), and removing the next one then failed. Removals now take the stack in the slot you picked (`delItemAt`). Needs the server half 2.5.3 in the world: **Restart map server** on the bar (between games), or STOP and PLAY.
 

@@ -700,11 +700,12 @@ function bagsHtml(s) {
   const items = sortBagItems(bag.items);
   const free = items.filter((it) => !queuedRm(it));
   const allOn = free.length > 0 && free.every((it) => sel.has(bagKey(bag.id, it)));
-  // grouped by what they are sorted by, a header (one tile's room) before each group; the second line says what the
-  // sort is about first
+  // grouped by what they are sorted by, a header (one tile's room, with a box for the whole group) before each group;
+  // the second line says what the sort is about first
   const groupOf = BAG_GROUPS[key];
-  const counts = {};
-  if (groupOf) items.forEach((it) => { const g = groupOf(it); counts[g] = (counts[g] || 0) + 1; });
+  const groups = {};
+  if (groupOf) items.forEach((it) => (groups[groupOf(it)] ||= []).push(it));
+  const focus = items.some((it) => bagKey(bag.id, it) === S.ui.bagFocus) ? S.ui.bagFocus : (items[0] && bagKey(bag.id, items[0]));
   let lastGroup = null;
   const tiles = items.map((it) => {
     const rq = queuedRm(it), k = bagKey(bag.id, it);
@@ -718,12 +719,14 @@ function bagsHtml(s) {
     let head = "";
     if (groupOf && groupOf(it) !== lastGroup) {
       lastGroup = groupOf(it);
-      head = `<div class="ghead"><span>${esc(lastGroup)}</span><b>${counts[lastGroup]}</b></div>`;
+      const members = groups[lastGroup].filter((x) => !queuedRm(x));
+      const on = members.length > 0 && members.every((x) => sel.has(bagKey(bag.id, x)));
+      head = `<div class="ghead" title="${L("Pick or unpick the whole group", "グループをまとめて選択・解除")}"><label class="gpick"><input type="checkbox" tabindex="-1" ${on ? "checked" : ""} ${members.length ? "" : "disabled"}><span>${esc(lastGroup)}</span></label><b>${groups[lastGroup].length}</b></div>`;
     }
-    return `${head}<div class="tile ${rq ? "pending" : ""} ${sel.has(k) ? "sel" : ""}" data-iid="${it.item}" data-k="${k}">
-      <input type="checkbox" data-isel="${k}" ${sel.has(k) ? "checked" : ""} ${rq ? "disabled" : ""} aria-label="${L("pick", "選択")}">
+    return `${head}<div class="tile ${rq ? "pending" : ""} ${sel.has(k) ? "sel" : ""}" data-iid="${it.item}" data-k="${k}" tabindex="${k === focus ? 0 : -1}">
+      <input type="checkbox" data-isel="${k}" tabindex="-1" ${sel.has(k) ? "checked" : ""} ${rq ? "disabled" : ""} aria-label="${L("pick", "選択")}">
       ${iconImg(it.item)}<span class="tname"><span class="tline">${esc(it.name)}${it.qty > 1 ? `<b class="qty"> ×${it.qty}</b>` : ""}${it.equipped ? `<span class="tag main">${L("E", "装")}</span>` : ""}</span><span class="tsub">${esc(sub)}</span></span>
-      <button class="x" data-rm="${bag.id}:${it.slot}" data-label="${esc(it.name)}" ${rq ? "disabled" : ""} title="${L("Remove", "削除")}">✕</button></div>`;
+      <button class="x" data-rm="${bag.id}:${it.slot}" tabindex="-1" data-label="${esc(it.name)}" ${rq ? "disabled" : ""} title="${L("Remove this item", "このアイテムを削除")}">✕</button></div>`;
   }).join("");
   const n = sel.size;
   const mode = {
@@ -731,17 +734,24 @@ function bagsHtml(s) {
     stopped: `<span class="pill" title="${L("Removals line up under Pending changes; Apply writes them.", "削除は「変更予定」に並び、「書き込む」で書き込みます。")}">${L("World stopped", "ワールド停止中")}</span>`,
   }[live.mode] || `<span class="pill warn" title="${esc(live.why || "")}">${L("World running: can't remove now", "ワールド起動中：今は削除不可")}</span>`;
   const canRemove = live.mode === "live" || live.mode === "stopped";
+  const help = L(`Pick items: click one, Shift+click for every item between, drag a box over several (starting on a picked item unpicks), or a group's box for the whole group.
+Keyboard: arrows move (Up/Down down the list, Left/Right across), Space picks, Shift+arrow picks while moving, Ctrl+A picks the bag, Esc clears, Delete removes the picked items.
+Hover over an item (or move to it with the arrows) for the game's item window.
+The time under each item is when the editor first saw it in the bag: the world doesn't record it. "Before tracking": it was there before ${gotText(s.items_since)}.`,
+    `選択：クリックで1つ、Shift+クリックで間をまとめて、ドラッグで囲んだものをまとめて（選択済みのアイテムから始めると解除）、グループの見出しのチェックでグループごと。
+キーボード：矢印で移動（上下はリストの順、左右は隣の列）、Space で選択・解除、Shift+矢印で移動しながら選択、Ctrl+A で収納のすべて、Esc で解除、Delete で選択したアイテムを削除。
+アイテムにマウスを乗せる（または矢印で移る）と、ゲームのアイテム説明が出ます。
+各アイテムの日時は、エディターが収納の中に初めて見つけた日時です（ワールドには記録されません）。「記録開始前」は ${gotText(s.items_since)} より前からあったものです。`);
   return `<div class="bagtabs">${tabs}<span class="grow"></span>${mode}</div>
     <div class="bagbar"><span class="muted small">${L("Sort", "並び順")}</span>${sorts}
-      ${free.length ? `<label class="small"><input type="checkbox" id="bagAll" ${allOn ? "checked" : ""}> ${L("all", "すべて")}</label>` : ""}
-      <span class="help" tabindex="0" title="${esc(L(`Click items to pick them (Shift+click picks every item between; a group's header picks the group). Hover over an item for the game's item window.
-The time under each item is when the editor first saw it in the bag: the world doesn't record it. "Before tracking": it was there before ${gotText(s.items_since)}.`,
-      `アイテムをクリックで選択（Shift+クリックで間もまとめて選択、グループの見出しでグループごと選択）。マウスを乗せるとゲームのアイテム説明が出ます。
-各アイテムの日時は、エディターが収納の中に初めて見つけた日時です（ワールドには記録されません）。「記録開始前」は ${gotText(s.items_since)} より前からあったものです。`))}${live.why && !canRemove ? esc("\n\n" + live.why) : ""}">?</span>
-      <span class="grow"></span>
-      <button class="danger" id="rmPicked" ${n && canRemove ? "" : "disabled"}>${L(`Remove ${n || ""} picked`, `選択した${n || ""}件を削除`)}</button>
-      <button class="ghost" id="pickNone" ${n ? "" : "disabled"}>${L("Clear", "解除")}</button></div>
-    ${items.length ? `<div class="tiles">${tiles}</div>` : `<p class="muted">${L("This bag is empty.", "この収納は空です。")}</p>`}`;
+      <span class="help" tabindex="0" title="${esc(help)}${live.why && !canRemove ? esc("\n\n" + live.why) : ""}">?</span></div>
+    ${items.length ? `<div class="pickbar">
+      <label class="pickall"><input type="checkbox" id="bagAll" ${allOn ? "checked" : ""} ${free.length ? "" : "disabled"}> ${L("All", "すべて")}</label>
+      <span class="picked ${n ? "" : "muted"}">${L(`${n} picked`, `${n}件を選択中`)}</span>
+      <button class="danger big" id="rmPicked" ${n && canRemove ? "" : "disabled"}>${L(`Remove ${n || ""} picked`, `選択した${n || ""}件を削除`)}</button>
+      <button class="ghost" id="pickNone" ${n ? "" : "disabled"}>${L("Clear", "解除")}</button>
+      <span class="muted small">${L("drag · Shift+click · arrows + Space · Delete", "ドラッグ・Shift+クリック・矢印＋Space・Delete")}</span></div>
+    <div class="tiles">${tiles}</div>` : `<p class="muted">${L("This bag is empty.", "この収納は空です。")}</p>`}`;
 }
 
 // what to remove ([{bag, slot, item, name}]) for these bag keys
@@ -831,7 +841,25 @@ window.addEventListener("resize", () => { if (S.tab === "bags") fitTiles(); });
 
 function bindBags(p) {
   fitTiles();
-  const setPicks = (keys) => { S.ui.isel = [...new Set(keys)]; render(); };
+  const grid = $(".tiles", p);
+  const rows = [...p.querySelectorAll(".tile")];
+  const usable = (r) => !r.querySelector("[data-isel]").disabled;
+  const picked = () => S.ui.isel || [];
+  // every change of the picks redraws; the keyboard's place (the focused item) is found again afterwards
+  const setPicks = (keys) => {
+    S.ui.isel = [...new Set(keys)];
+    if (document.activeElement?.closest?.(".tiles")) S.ui.bagRefocus = true;
+    render();
+  };
+  const pickRun = (keys, on) => setPicks(on ? [...picked(), ...keys] : picked().filter((x) => !keys.includes(x)));
+  if (S.ui.bagRefocus) {
+    S.ui.bagRefocus = false;
+    const again = rows.find((r) => r.dataset.k === S.ui.bagFocus);
+    if (again) {
+      again.focus({ preventScroll: true });
+      if (again.matches(":focus-visible")) S.tipFor?.(again);       // (keyboard picks: its window stays open)
+    }
+  }
   p.querySelectorAll("[data-bagshow]").forEach((b) => b.onclick = () => { S.ui.bagShown = +b.dataset.bagshow; render(); });
   p.querySelectorAll("[data-bagsort]").forEach((b) => b.onclick = () => {
     const k = b.dataset.bagsort, first = BAG_SORTS().find((x) => x[0] === k)[2];
@@ -840,39 +868,133 @@ function bindBags(p) {
     render();
   });
   // a click on a tile or its box picks it; Shift picks the run from the last one picked, in the order shown
-  const rows = [...p.querySelectorAll(".tile")];
-  const usable = (r) => !r.querySelector("[data-isel]").disabled;
-  rows.forEach((row) => row.onclick = (e) => {
-    if (e.target.closest("button") || !usable(row)) return;
-    if (e.target.matches("[data-isel]")) e.preventDefault();          // the redraw sets the box
-    const k = row.dataset.k, on = !(S.ui.isel || []).includes(k);
-    let keys = [k];
-    const a = e.shiftKey ? rows.findIndex((r) => r.dataset.k === S.ui.iselLast) : -1;
-    if (a >= 0) { const b = rows.indexOf(row); keys = rows.slice(Math.min(a, b), Math.max(a, b) + 1).filter(usable).map((r) => r.dataset.k); }
-    S.ui.iselLast = k;
-    setPicks(on ? [...(S.ui.isel || []), ...keys] : (S.ui.isel || []).filter((x) => !keys.includes(x)));
+  rows.forEach((row) => {
+    row.onclick = (e) => {
+      if (S.ui.dragged || e.target.closest("button") || !usable(row)) return;
+      if (e.target.matches("[data-isel]")) e.preventDefault();          // the redraw sets the box
+      const k = row.dataset.k, on = !picked().includes(k);
+      let keys = [k];
+      const a = e.shiftKey ? rows.findIndex((r) => r.dataset.k === S.ui.iselLast) : -1;
+      if (a >= 0) { const b = rows.indexOf(row); keys = rows.slice(Math.min(a, b), Math.max(a, b) + 1).filter(usable).map((r) => r.dataset.k); }
+      S.ui.iselLast = k;
+      S.ui.bagFocus = k;
+      pickRun(keys, on);
+    };
+    row.onfocus = () => { S.ui.bagFocus = row.dataset.k; };
   });
-  // a group's header picks (or unpicks) the whole group
-  p.querySelectorAll(".ghead").forEach((h) => h.onclick = () => {
+  // a group's header (or its box) picks or unpicks the whole group
+  const groupKeys = (h) => {
     const keys = [];
     for (let el = h.nextElementSibling; el && !el.classList.contains("ghead"); el = el.nextElementSibling)
       if (el.classList.contains("tile") && usable(el)) keys.push(el.dataset.k);
-    const on = keys.some((k) => !(S.ui.isel || []).includes(k));
-    setPicks(on ? [...(S.ui.isel || []), ...keys] : (S.ui.isel || []).filter((x) => !keys.includes(x)));
+    return keys;
+  };
+  p.querySelectorAll(".ghead").forEach((h) => h.onclick = (e) => {
+    e.preventDefault();
+    const keys = groupKeys(h);
+    pickRun(keys, keys.some((k) => !picked().includes(k)));
   });
   const all = $("#bagAll", p);
-  if (all) all.onchange = () => {
-    const keys = rows.filter(usable).map((r) => r.dataset.k);
-    setPicks(all.checked ? [...(S.ui.isel || []), ...keys] : (S.ui.isel || []).filter((x) => !keys.includes(x)));
-  };
+  if (all) all.onchange = () => pickRun(rows.filter(usable).map((r) => r.dataset.k), all.checked);
   const none = $("#pickNone", p);
   if (none) none.onclick = () => setPicks([]);
   const rm = $("#rmPicked", p);
-  if (rm) rm.onclick = () => removeFromBags(bagPicks(S.ui.isel || []));
+  if (rm) rm.onclick = () => removeFromBags(bagPicks(picked()));
   p.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => {
     const [bag, slot] = b.dataset.rm.split(":").map(Number);
     removeFromBags(bagPicks([`${bag}:${slot}:${S.state.bags.find((x) => x.id === bag)?.items.find((x) => x.slot === slot)?.item}`]));
   });
+  if (!grid) return;
+
+  // the keyboard: Up/Down go down the list (the tiles run down the columns), Left/Right to the nearest tile of the next
+  // column; Space picks, Shift+arrow picks on the way, Ctrl+A the bag, Esc clears, Delete removes the picked items
+  const across = (cur, dir) => {
+    const r = cur.getBoundingClientRect(), cy = r.top + r.height / 2;
+    let best = null, score = Infinity;
+    for (const t of rows) {
+      const b = t.getBoundingClientRect();
+      const dx = dir * (b.left - r.left);
+      if (dx < r.width / 2) continue;
+      const s = dx + Math.abs(b.top + b.height / 2 - cy) * 6;
+      if (s < score) { score = s; best = t; }
+    }
+    return best;
+  };
+  grid.onkeydown = (e) => {
+    const cur = e.target.closest?.(".tile");
+    if (!cur) return;
+    const i = rows.indexOf(cur);
+    let next = null;
+    if (e.key === "ArrowDown") next = rows[i + 1];
+    else if (e.key === "ArrowUp") next = rows[i - 1];
+    else if (e.key === "ArrowRight") next = across(cur, 1);
+    else if (e.key === "ArrowLeft") next = across(cur, -1);
+    else if (e.key === "Home") next = rows[0];
+    else if (e.key === "End") next = rows[rows.length - 1];
+    else if (e.key === " ") {
+      e.preventDefault();
+      if (usable(cur)) { S.ui.iselLast = cur.dataset.k; pickRun([cur.dataset.k], !picked().includes(cur.dataset.k)); }
+      return;
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      pickRun(rows.filter(usable).map((r) => r.dataset.k), true);
+      return;
+    } else if (e.key === "Escape") {
+      setPicks([]);
+      return;
+    } else if (e.key === "Delete") {
+      e.preventDefault();
+      if (picked().length) removeFromBags(bagPicks(picked()));
+      return;
+    } else return;
+    e.preventDefault();
+    if (!next) return;
+    rows.forEach((r) => { r.tabIndex = -1; });
+    next.tabIndex = 0;
+    next.focus({ preventScroll: true });
+    if (e.shiftKey && usable(next)) pickRun([next.dataset.k], true);
+  };
+
+  // dragging a box over the tiles picks every tile it touches (unpicks, when it starts on a picked tile); a press
+  // that doesn't move is an ordinary click
+  grid.onmousedown = (e) => {
+    if (e.button !== 0 || e.target.closest("button") || e.target.closest(".ghead")) return;
+    const start = { x: e.clientX, y: e.clientY };
+    const from = e.target.closest(".tile");
+    const unpick = !!from && picked().includes(from.dataset.k);
+    let box = null, touched = [];
+    const move = (m) => {
+      if (!box && Math.hypot(m.clientX - start.x, m.clientY - start.y) < 6) return;
+      if (!box) {
+        box = document.createElement("div");
+        box.className = "marquee";
+        grid.appendChild(box);
+        $("#itip")?.classList.add("hidden");
+      }
+      const g = grid.getBoundingClientRect();
+      const x1 = Math.min(start.x, m.clientX), x2 = Math.max(start.x, m.clientX);
+      const y1 = Math.min(start.y, m.clientY), y2 = Math.max(start.y, m.clientY);
+      Object.assign(box.style, { left: `${x1 - g.left}px`, top: `${y1 - g.top}px`, width: `${x2 - x1}px`, height: `${y2 - y1}px` });
+      touched = rows.filter((t) => {
+        const b = t.getBoundingClientRect();
+        const hit = b.right > x1 && b.left < x2 && b.bottom > y1 && b.top < y2 && usable(t);
+        t.classList.toggle(unpick ? "drag-off" : "drag-on", hit);
+        return hit;
+      });
+      m.preventDefault();
+    };
+    const up = () => {
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", up);
+      if (!box) return;                                   // a click: the tile's own handler does it
+      S.ui.dragged = true;
+      setTimeout(() => { S.ui.dragged = false; }, 0);     // (the click that follows this mouseup is not a pick)
+      box.remove();
+      pickRun(touched.map((t) => t.dataset.k), !unpick);
+    };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  };
 }
 
 // While the world runs, the Bags tab looks again every 15 s: items got in the game show up, and a world that wasn't
@@ -947,6 +1069,23 @@ function bindItemTips(p) {
       place(at);
     } catch { /* no window for this one */ }
   });
+  // moving through the Bags tab with the keyboard: the window of the item the keyboard is on, beside it
+  S.tipFor = async (row) => {
+    shown = row;
+    try {
+      const info = await itemInfo(row.dataset.iid);
+      if (shown !== row || !row.isConnected) return;
+      tip.innerHTML = tipHtml(info, row);
+      tip.classList.remove("hidden");
+      const b = row.getBoundingClientRect();
+      place({ clientX: b.right - 8, clientY: b.top + 4 });
+    } catch { /* no window for this one */ }
+  };
+  p.addEventListener("focusin", (e) => {
+    const row = e.target.closest?.(".tile[data-iid]");
+    if (row && row.matches(":focus-visible")) S.tipFor(row);
+  });
+  p.addEventListener("focusout", (e) => { if (!e.relatedTarget?.closest?.(".tile")) { shown = null; tip.classList.add("hidden"); } });
   p.addEventListener("mousemove", (e) => { at = { clientX: e.clientX, clientY: e.clientY }; if (shown && !tip.classList.contains("hidden")) place(e); });
   p.addEventListener("mouseleave", () => { shown = null; tip.classList.add("hidden"); });
 }
@@ -1604,7 +1743,7 @@ const TABS = {
 
   bags: {
     html() { return bagsHtml(S.state); },
-    bind(p) { bindBags(p); bindItemTips(p); },
+    bind(p) { bindItemTips(p); bindBags(p); },          // (the item window first: bindBags may open it again)
   },
 
   fame: {
