@@ -137,3 +137,28 @@ html:lang(ja) .face.current span::after { content: " 現在"; }
 /* a quest's summary from the game client (Japanese): one muted line, the whole text on hover */
 .list .item .grow.clip { min-width: 0; }
 .list .item .info { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* bags: the game's item icons, picking several items, sorting, and the item window on hover */
+.icon { width: 32px; height: 32px; flex: none; }
+.icon.gone { visibility: hidden; }
+.bagbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 10px; }
+.bagbar .grow { flex: 1; }
+.grid2.bags { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.grid2.bags .bag.full { grid-column: 1 / -1; }
+.bag.full .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); align-content: start; }
+.bag.full .list .item:last-child { border-bottom: 1px solid var(--line); }
+.bag h4 { display: flex; align-items: baseline; gap: 8px; }
+.bag h4 .pickall { margin-left: auto; color: var(--muted); font-weight: 400; }
+.list .item.bagitem { cursor: pointer; user-select: none; gap: 8px; }
+.list .item.bagitem:hover { background: #20283a; }
+.list .item.bagitem.sel { background: #1c2c46; box-shadow: inset 3px 0 0 var(--accent2); }
+.list .item.bagitem .grow { line-height: 1.35; }
+#itip { position: fixed; z-index: 20; max-width: 380px; min-width: 220px; padding: 10px 12px; pointer-events: none;
+  background: linear-gradient(#1b2440f2, #10162af2); border: 1px solid #8a94b8; border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(0,0,0,.55); font-size: 13px; line-height: 1.45; }
+#itip .itip-top { display: flex; gap: 10px; align-items: center; }
+#itip .itip-top b { color: #fff; font-size: 14px; }
+#itip .itip-slot { margin-top: 6px; color: #c9d3ff; }
+#itip .itip-help { margin-top: 4px; white-space: pre-line; color: #f2f2e6; }
+#itip .itip-jobs { margin-top: 4px; color: #c9d3ff; }
+#itip .itip-more { margin-top: 8px; padding-top: 6px; border-top: 1px solid #3a4566; }

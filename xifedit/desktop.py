@@ -121,6 +121,7 @@ class App:
         self.close_server()
         self.service, self.kit = service, kit
         self.httpd, self.url = make_server(service, 0, self.updater)
+        service.start_tracking()                # when items come into the bags (itemtimes)
         threading.Thread(target=self.httpd.serve_forever, name="editor-server", daemon=True).start()
         return None
 
@@ -130,6 +131,7 @@ class App:
             self.httpd.server_close()
             self.httpd = None
         if self.service:
+            self.service.stop_tracking()
             try:
                 self.service.db.stop_if_started()
             except Exception:

@@ -122,6 +122,9 @@ def item_strings(record):
                 ok = False
                 break
             off, kind = struct.unpack_from("<II", record, at + 4 + k * 8)
+            if off < 4 + count * 8:          # texts come after the table: a "table" pointing into itself is not one
+                ok = False                   # (gear with level 30 and 2 races looked like one at 0x18: names "\x14")
+                break
             if kind == 0:
                 start = at + off + 0x1C
                 if not at < start < len(record):

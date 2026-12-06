@@ -132,7 +132,7 @@ class Catalog:
                     "blocked": item_refusal(self.rules, {"id": int(itemid), "flags": flags, "type": int(typ or 0),
                                                          "level": level or None})})
             conn.rollback()
-            self._browser = {"items": items, "trees": {}}
+            self._browser = {"items": items, "trees": {}, "by_id": {it["id"]: it for it in items}}
         return self._browser
 
     def _tree(self, data):
@@ -216,6 +216,15 @@ def _menu_label(rest, en=False):
     if en:
         return rest.replace("->", ": ").replace("&", " & ")
     return i18n.L(": ", "：").join(i18n.ah_part(p).replace("&", " & ") for p in rest.split("->"))
+
+
+def item_type(cat):
+    """(sort key, label) of an item's menu ("Weapons->Sword"): the auction house's order, then the English label;
+    the label in the editor's language ("Weapons: Sword" / "武器：片手剣")."""
+    top, _, rest = cat.partition("->")
+    rank = GROUP_ORDER.index(top) if top in GROUP_ORDER else 99
+    label = i18n.ah_part(top) + (i18n.L(": ", "：") + _menu_label(rest) if rest else "")
+    return f"{rank:02d}|{top}|{_menu_label(rest, en=True)}", label
 
 
 def item_tree(items):

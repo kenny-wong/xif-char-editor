@@ -15,7 +15,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import __author__, __version__, appsettings
+from . import __author__, __version__, appsettings, i18n
 from .character import EditError
 from .db import DEFAULT_KIT, EditorError
 from .service import Service
@@ -23,6 +23,7 @@ from .update import Updater, UpdateError
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 FACE_FILE = re.compile(r"^(Hm|Hf|Em|Ef|Tm|Tf|M|G)[1-8][ab]\.jpg$")
+ICON_FILE = re.compile(r"^([0-9]{1,5})\.png$")
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
 
 
@@ -67,6 +68,19 @@ def make_handler(service, token, port, updater=None):
                         with open(path, "rb") as handle:
                             return self._send(200, handle.read(), "image/jpeg")
                 return self._send(404, {"error": "not found"})
+            if url.path.startswith("/icons/"):          # item icons from the player's client (itemart)
+                m = ICON_FILE.match(url.path[len("/icons/"):])
+                pic = service.icon(int(m.group(1))) if m else None
+                if pic:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(pic)))
+                    self.send_header("Cache-Control", "max-age=86400")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    self.wfile.write(pic)
+                    return None
+                return self._send(404, {"error": "not found"})
             if url.path.startswith("/static/"):
                 name = os.path.basename(url.path)
                 path = os.path.join(STATIC, name)
@@ -85,6 +99,7 @@ def make_handler(service, token, port, updater=None):
                 "/api/items": lambda: service.search_items(q.get("q", "")),
                 "/api/items/browse": lambda: service.browse_items(q),
                 "/api/items/names": lambda: service.item_names(q.get("ids", "")),
+                "/api/item": lambda: service.item_info(int(q["id"])),
                 "/api/update": lambda: updater.check(force=q.get("force") == "1"),
                 "/api/ingame": lambda: service.ingame(),
             }
@@ -126,10 +141,17 @@ def make_handler(service, token, port, updater=None):
     return Handler
 
 
+class EditorHTTPServer(ThreadingHTTPServer):
+    # (Python's HTTP server asks for SO_REUSEADDR, which on Windows lets a second program take the same port beside the
+    # first: a second editor started on 8770 then shared it with the one already there, and each request went to
+    # either. Without it, a port in use is refused, as everywhere else.)
+    allow_reuse_address = os.name != "nt"
+
+
 def make_server(service, port=0, updater=None):
     """The editor's server on 127.0.0.1 (port 0 = any free one). Returns (server, page url); serve_forever() runs it."""
     token = secrets.token_urlsafe(24)
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), None)
+    httpd = EditorHTTPServer(("127.0.0.1", port), None)
     port = httpd.server_address[1]
     httpd.RequestHandlerClass = make_handler(service, token, port, updater)
     return httpd, f"http://127.0.0.1:{port}/"
@@ -148,7 +170,13 @@ def main(argv=None):
     except EditorError as e:
         print(e)
         return 2
-    httpd, url = make_server(service, args.port, Updater(appsettings.get, appsettings.put))
+    try:
+        httpd, url = make_server(service, args.port, Updater(appsettings.get, appsettings.put))
+    except OSError as e:
+        print(i18n.L(f"Port {args.port} is in use (is the editor already running?): {e}",
+                     f"ポート {args.port} は使用中です（エディターがすでに起動していませんか？）：{e}"))
+        return 3
+    service.start_tracking()                    # when items come into the bags (itemtimes)
     print(f"XI Forever character editor: {url}  (database port {service.db.port}; Ctrl+C to quit)")
     if not args.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()

@@ -1,11 +1,22 @@
 """What the web page asks for: lists, a character's state, previews and writes."""
 import ctypes
+import struct
 import threading
+import time
 
-from . import appsettings, clientnames, i18n, ingame
+from . import appsettings, clientnames, i18n, ingame, itemart, itemtimes
 from . import rules as R
-from .character import Catalog, Character, Editor, EditError, face_label, locker_text, mission_steps, vana_now, write
+from .character import (Catalog, Character, Editor, EditError, EQUIP_SLOTS_JA, face_label, item_type, locker_text,
+                        mission_steps, vana_now, write)
 from .db import BOT_ACCOUNT_BASE, Database, EditorError, map_server_running, write_blockers
+
+# an item window's slot names, as the game writes them: (bits of item_equipment.slot, English, Japanese)
+GEAR_SLOTS = ((0x0001, "Main", "メイン"), (0x0002, "Sub", "サブ"), (0x0004, "Ranged", "レンジ"), (0x0008, "Ammo", "矢弾"),
+              (0x0010, "Head", "頭"), (0x0020, "Body", "胴"), (0x0040, "Hands", "両手"), (0x0080, "Legs", "両脚"),
+              (0x0100, "Feet", "両足"), (0x0200, "Neck", "首"), (0x0400, "Waist", "腰"), (0x1800, "Ear", "耳"),
+              (0x6000, "Ring", "指"), (0x8000, "Back", "背"))
+RACE_BITS = 0x01FE                         # bit n = race n (rules.RACES): every race
+TRACK_EVERY = 60                           # seconds between looks at the players' bags (itemtimes)
 
 
 def system_lang():
@@ -27,6 +38,116 @@ class Service:
         # Japanese game names come from the player's own FFXI client (read on first use)
         i18n.use_client(clientnames.ClientNames(cfg.get("ffxi_client_dir") or ""))
         i18n.set_lang(lang or appsettings.get("lang") or system_lang())
+        self.art = itemart.ItemArt(cfg.get("ffxi_client_dir") or "")      # item icons and help texts, from the client
+        self.times = itemtimes.ItemTimes(itemtimes.path_for(kit))         # when items came into the bags
+        self._tracking = None
+
+    # -- when items came into the bags (itemtimes): a look once a minute while the editor runs --
+    def start_tracking(self, every=TRACK_EVERY):
+        if self._tracking is not None:
+            return
+        stop = self._tracking = threading.Event()
+
+        def loop():
+            while not stop.is_set():
+                try:
+                    self.track_all()
+                except Exception as e:            # (the database went away...): the next look tries again
+                    print("item times:", e)
+                stop.wait(every)
+        threading.Thread(target=loop, name="item-times", daemon=True).start()
+
+    def stop_tracking(self):
+        if self._tracking is not None:
+            self._tracking.set()
+            self._tracking = None
+
+    def track_all(self):
+        """Notes every player character's bags. Only while the database is up: it is never started for this."""
+        if not self.db.reachable():
+            return 0
+        conn = self._conn()
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT c.charid FROM chars c WHERE c.accid > 0 AND c.accid < ?", (BOT_ACCOUNT_BASE,))
+            bags = {int(r[0]): {} for r in cur.fetchall()}
+            cur.execute("SELECT i.charid, i.location, i.slot, i.itemId FROM char_inventory i JOIN chars c ON c.charid = i.charid "
+                        "WHERE c.accid > 0 AND c.accid < ? AND NOT (i.location = 0 AND i.slot = 0)", (BOT_ACCOUNT_BASE,))
+            for cid, loc, slot, item in cur.fetchall():
+                bags.setdefault(int(cid), {})[(int(loc), int(slot))] = int(item)
+            conn.rollback()
+        finally:
+            conn.close()
+        for cid, items in bags.items():
+            self.times.update(cid, items)
+        return len(bags)
+
+    # -- items as the game shows them --
+    def icon(self, item_id):
+        """The item's icon (PNG bytes) from the client, or None."""
+        return self.art.icon(item_id)
+
+    def item_info(self, item_id):
+        """What an item's window shows in the game: name, slot, races, help text (stats for gear), level and jobs, plus
+        Rare / Ex, stack and the auction house menu it is filed under."""
+        item_id = int(item_id)
+        conn = self._conn()
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT b.name, b.stackSize, b.flags, e.level, e.jobs, e.slot, w.dmg, w.delay, w.skill "
+                        "FROM item_basic b LEFT JOIN item_equipment e ON e.itemId = b.itemid "
+                        "LEFT JOIN item_weapon w ON w.itemId = b.itemid WHERE b.itemid = ?", (item_id,))
+            row = cur.fetchone()
+            browser = self.catalog_data(conn).browser(conn)
+            conn.rollback()
+        finally:
+            conn.close()
+        if row is None:
+            raise EditorError(i18n.L(f"There is no item {item_id}.", f"アイテム {item_id} は存在しません。"))
+        name, stack, flags, level, jobs, slots, dmg, delay, skill = row
+        flags, slots, jobs = int(flags or 0), int(slots or 0), int(jobs or 0)
+        en = R.pretty(name)
+        shown = R.item_name(item_id, en)
+        ja = i18n.is_ja()
+        help_text = self.art.help(item_id, "ja" if ja else "en") or (self.art.help(item_id, "en") if ja else None)
+        it = browser["by_id"].get(item_id)
+        info = {"id": item_id, "name": shown, "en": en if shown != en else None, "help": help_text,
+                "rare": bool(flags & R.ITEM_FLAG_RARE), "ex": bool(flags & R.ITEM_FLAG_EX),
+                "stack": max(1, int(stack or 1)), "type": item_type(it["cat"])[1] if it else None,
+                "icon": self.art.available(), "gear": None}
+        if slots:
+            era_jobs = [j for j in range(1, len(R.JOBS) + 1) if self.rules.job_in_era(j)]
+            held = [j for j in era_jobs if jobs & (1 << (j - 1))]
+            races = self._races(item_id)
+            info["gear"] = {
+                "slots": [i18n.L(en_s, ja_s) for bits, en_s, ja_s in GEAR_SLOTS if slots & bits],
+                "level": int(level or 0),
+                "jobs": i18n.L("All Jobs", "全ジョブ") if len(held) == len(era_jobs) else " ".join(R.job_short(j) for j in held),
+                "races": races,
+                "skill": next((R.skill_name(k) for i, k, _n in R.SKILLS if i == int(skill or 0)), None),
+                # the client's help text has DMG and Delay already; without a client they come from the world
+                "dmg": int(dmg) if dmg and not help_text else None, "delay": int(delay) if delay and not help_text else None,
+            }
+        return info
+
+    def _races(self, item_id):
+        """The races that can wear a piece of gear, from the client's record (the world's database doesn't keep it):
+        "All Races", "Hume Elvaan ♂"... None without a client."""
+        rec = self.art._record(item_id, "en") or self.art._record(item_id, "ja")
+        if not rec:
+            return None
+        bits = struct.unpack_from("<H", rec, itemart.RACES_AT)[0]
+        if bits & RACE_BITS == RACE_BITS:
+            return i18n.L("All Races", "全種族")
+        out = []
+        for race in dict.fromkeys(name for name, _g in R.RACES.values()):       # Hume, Elvaan, Tarutaru, Mithra, Galka
+            ids = [r for r, (name, _g) in R.RACES.items() if name == race]
+            held = [r for r in ids if bits & (1 << r)]
+            if held == ids:                  # every gender of it (Mithra and Galka have one): just the race
+                out.append(i18n.L(race, i18n.RACES_JA.get(race, race)))
+            else:
+                out.extend(R.race_label(r) for r in held)
+        return " ".join(out) or None
 
     # -- the editor's language --
     def set_lang(self, code):
@@ -236,7 +357,20 @@ class Service:
                 cur.execute(f"SELECT itemid, name FROM item_basic WHERE itemid IN ({','.join('?' * len(ids))})", ids)
                 names = {int(i): R.item_name(i, R.pretty(n)) for i, n in cur.fetchall()}
                 conn.rollback()
-            equipped = {where for where in c.equip.values()}
+            worn = {where: eslot for eslot, where in c.equip.items()}
+            got, since = self.times.update(c.charid, {k: r["item"] for k, r in c.items.items()})
+            by_id = cat.browser(conn)["by_id"]
+
+            def bag_item(loc, s, r):
+                it = by_id.get(r["item"])
+                type_key, type_label = item_type(it["cat"]) if it else ("99", "")
+                eslot = worn.get((loc, s))
+                return {"slot": s, "item": r["item"], "name": names.get(r["item"], str(r["item"])), "qty": r["qty"],
+                        "equipped": eslot is not None, "got": got.get((loc, s)),
+                        "worn": None if eslot is None else (i18n.L(R.EQUIP_SLOTS[eslot], EQUIP_SLOTS_JA[eslot])
+                                                            if 0 <= eslot < len(R.EQUIP_SLOTS) else str(eslot)),
+                        "type": type_label, "type_key": type_key, "level": it["level"] if it else 0,
+                        "rare": bool(it and it["rare"]), "ex": bool(it and it["ex"])}
             incoming = sorted(d["slot"] for d in c.delivery if d["box"] == R.DELIVERY_IN)   # the box shows the first 8
             quests = {}
             for log in range(R.QUEST_LOGS):
@@ -258,10 +392,9 @@ class Service:
                 "gil": c.gil,
                 "bags": [{"id": loc, "name": R.container_name(loc), "size": c.bag_sizes.get(loc, 0),
                           "used": sum(1 for (l, s) in c.items if l == loc) + (1 if loc == 0 else 0),
-                          "items": [{"slot": s, "item": r["item"], "name": names.get(r["item"], str(r["item"])), "qty": r["qty"],
-                                     "equipped": (l, s) in equipped}
-                                    for (l, s), r in sorted(c.items.items()) if l == loc]}
+                          "items": [bag_item(l, s, r) for (l, s), r in sorted(c.items.items()) if l == loc]}
                          for loc in R.CONTAINERS if c.bag_sizes.get(loc, 0) > 0],
+                "items_since": since, "item_icons": self.art.available(),
                 "delivery": [{"box": d["box"], "slot": d["slot"], "item": d["item"], "qty": d["qty"], "sender": d["sender"],
                               "name": i18n.L("Gil", "ギル") if d["item"] == R.GIL_ITEM else names.get(d["item"], str(d["item"])),
                               "waiting": d["box"] == R.DELIVERY_IN and incoming.index(d["slot"]) >= R.DELIVERY_SHOWN,

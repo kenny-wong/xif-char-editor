@@ -551,6 +551,190 @@ function render() {
 
 const queued = (pred) => S.queue.find(pred);
 
+// ---------------------------------------------------------------- bags: icons, sorting, picking several, item windows
+// An item's icon as the game draws it, read from the player's client (none without one).
+const iconImg = (id) => S.state?.item_icons ? `<img class="icon" src="/icons/${id}.png" alt="" loading="lazy" width="32" height="32">` : "";
+// [key, label, first direction]: a second click on the same one turns it round
+const BAG_SORTS = () => [["slot", L("Bag order", "収納順"), 1], ["name", L("Name", "名前"), 1], ["got", L("Got", "入手日時"), -1],
+  ["type", L("Type", "種類"), 1], ["level", L("Level", "レベル"), -1], ["qty", L("Qty", "個数"), -1]];
+const gotText = (t) => t == null ? L("before tracking", "記録開始前")
+  : new Date(t * 1000).toLocaleString(S.lang === "ja" ? "ja-JP" : undefined, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+// a bag item's key: its place and what is there (a pick stays only while the same item is in that place)
+const bagKey = (bag, it) => `${bag}:${it.slot}:${it.item}`;
+
+function sortBagItems(items) {
+  const key = S.ui.bagSort || "slot";
+  const first = BAG_SORTS().find((x) => x[0] === key)?.[2] ?? 1;
+  const dir = S.ui.bagDir ?? first;
+  const coll = new Intl.Collator(S.lang === "ja" ? "ja" : "en", { numeric: true, sensitivity: "base" });
+  const cmp = {
+    slot: (a, b) => a.slot - b.slot,
+    name: (a, b) => coll.compare(a.name, b.name),
+    got: (a, b) => (a.got ?? 0) - (b.got ?? 0),
+    type: (a, b) => (a.type_key < b.type_key ? -1 : a.type_key > b.type_key ? 1 : 0),
+    level: (a, b) => a.level - b.level,
+    qty: (a, b) => a.qty - b.qty,
+  }[key] || ((a, b) => a.slot - b.slot);
+  return [...items].sort((a, b) => dir * cmp(a, b) || coll.compare(a.name, b.name) || a.slot - b.slot);
+}
+
+function bagsHtml(s) {
+  const all = new Set(s.bags.flatMap((b) => b.items.map((it) => bagKey(b.id, it))));
+  S.ui.isel = (S.ui.isel || []).filter((k) => all.has(k));         // picks of items no longer there are dropped
+  const sel = new Set(S.ui.isel);
+  const key = S.ui.bagSort || "slot";
+  const dirNow = S.ui.bagDir ?? (BAG_SORTS().find((x) => x[0] === key)?.[2] ?? 1);
+  const sorts = BAG_SORTS().map(([k, label]) => `<button data-bagsort="${k}" class="${k === key ? "on" : ""}">${label}${k === key && k !== "slot" ? (dirNow > 0 ? " ↑" : " ↓") : ""}</button>`).join("");
+  const bags = s.bags.map((b) => {
+    const items = sortBagItems(b.items);
+    const free = items.filter((it) => !queued((r) => r.op === "remove_item" && r.container === b.id && r.slot === it.slot));
+    const allOn = free.length > 0 && free.every((it) => sel.has(bagKey(b.id, it)));
+    return `<div class="bag ${items.length ? "full" : ""}"><h4>${esc(b.name)} <span class="muted small">${b.used}/${b.size}</span>
+      ${free.length ? `<label class="small pickall"><input type="checkbox" data-bagall="${b.id}" ${allOn ? "checked" : ""}> ${L("all", "すべて")}</label>` : ""}</h4>
+      ${items.length ? `<div class="list">${items.map((it) => {
+        const rq = queued((r) => r.op === "remove_item" && r.container === b.id && r.slot === it.slot);
+        const k = bagKey(b.id, it);
+        const sub = [it.type, it.level ? `Lv${it.level}` : "", `${L("got", "入手")} ${gotText(it.got)}`].filter(Boolean).join("  ·  ");
+        return `<div class="item bagitem ${rq ? "pending" : ""} ${sel.has(k) ? "sel" : ""}" data-iid="${it.item}" data-k="${k}">
+          <input type="checkbox" data-isel="${k}" ${sel.has(k) ? "checked" : ""} ${rq ? "disabled" : ""} aria-label="${L("pick", "選択")}">
+          ${iconImg(it.item)}<span class="grow">${esc(it.name)}${it.qty > 1 ? ` × ${it.qty}` : ""}
+          ${it.equipped ? `<span class="tag main">${L("equipped", "装備中")}</span>` : ""}${it.rare ? '<span class="tag">Rare</span>' : ""}${it.ex ? '<span class="tag">Ex</span>' : ""}
+          <br><span class="muted small">${esc(sub)}</span></span>
+          <button class="danger" data-rm="${b.id}:${it.slot}" data-label="${esc(it.name)}" ${rq ? "disabled" : ""}>${L("Remove", "削除")}</button></div>`;
+      }).join("")}</div>` : `<p class="muted small">${L("empty", "空")}</p>`}</div>`;
+  }).join("");
+  const n = sel.size;
+  return `<h3>${L("Bags", "収納")}</h3>
+    <div class="bagbar"><span class="muted small">${L("Sort", "並び順")}</span>${sorts}
+      <span class="grow"></span>
+      <span class="small ${n ? "" : "muted"}">${L(`${n} picked`, `${n}件を選択中`)}</span>
+      <button class="danger" id="rmPicked" ${n ? "" : "disabled"}>${L(`Remove ${n || ""} picked`, `選択した${n || ""}件を削除`)}</button>
+      <button class="ghost" id="pickNone" ${n ? "" : "disabled"}>${L("Clear picks", "選択を解除")}</button></div>
+    <div class="grid2 bags">${bags}</div>
+    <p class="muted small">${L(`Click an item (or its box) to pick it; Shift+click picks every item between. Hover over an item for what the game's item window shows.
+      "Got" is when the editor first saw the item in this character's bags: the world doesn't record it, so the editor looks once a minute while it runs.
+      Items that were already there when it started looking (${gotText(s.items_since)}) say "before tracking".`,
+      `アイテム（またはチェックボックス）をクリックすると選択できます。Shift+クリックで間のアイテムをまとめて選択します。アイテムにマウスを乗せると、ゲームのアイテム説明と同じ内容が出ます。
+      「入手日時」は、このエディターがそのアイテムを初めて見つけた日時です。ワールドには記録されないため、エディターが起動中に1分ごとに確認しています。
+      確認を始めた時点（${gotText(s.items_since)}）ですでにあったアイテムは「記録開始前」と表示されます。`)}</p>`;
+}
+
+function bindBags(p) {
+  const setPicks = (keys) => { S.ui.isel = [...new Set(keys)]; render(); };
+  p.querySelectorAll("[data-bagsort]").forEach((b) => b.onclick = () => {
+    const k = b.dataset.bagsort, first = BAG_SORTS().find((x) => x[0] === k)[2];
+    if ((S.ui.bagSort || "slot") === k) S.ui.bagDir = -(S.ui.bagDir ?? first);
+    else { S.ui.bagSort = k; S.ui.bagDir = first; }
+    render();
+  });
+  // a click on the row or its box picks it; Shift picks the run from the last one picked (in the order shown, one bag)
+  const toggle = (row, shift) => {
+    const k = row.dataset.k, box = row.querySelector("[data-isel]");
+    if (!box || box.disabled) return;
+    const on = !(S.ui.isel || []).includes(k);
+    let keys = [k];
+    if (shift && S.ui.iselLast) {
+      const rows = [...row.closest(".list").querySelectorAll(".bagitem")];
+      const a = rows.findIndex((r) => r.dataset.k === S.ui.iselLast), b = rows.indexOf(row);
+      if (a >= 0) keys = rows.slice(Math.min(a, b), Math.max(a, b) + 1).filter((r) => !r.querySelector("[data-isel]").disabled).map((r) => r.dataset.k);
+    }
+    S.ui.iselLast = k;
+    setPicks(on ? [...(S.ui.isel || []), ...keys] : (S.ui.isel || []).filter((x) => !keys.includes(x)));
+  };
+  p.querySelectorAll(".bagitem").forEach((row) => row.onclick = (e) => {
+    if (e.target.closest("button")) return;
+    if (e.target.matches("[data-isel]")) e.preventDefault();          // the redraw sets the box
+    toggle(row, e.shiftKey);
+  });
+  p.querySelectorAll("[data-bagall]").forEach((cb) => cb.onchange = () => {
+    const keys = [...cb.closest(".bag").querySelectorAll(".bagitem")].filter((r) => !r.querySelector("[data-isel]").disabled).map((r) => r.dataset.k);
+    setPicks(cb.checked ? [...(S.ui.isel || []), ...keys] : (S.ui.isel || []).filter((x) => !keys.includes(x)));
+  });
+  const none = $("#pickNone", p);
+  if (none) none.onclick = () => setPicks([]);
+  const rm = $("#rmPicked", p);
+  if (rm) rm.onclick = () => {
+    const picked = S.ui.isel || [];
+    for (const k of picked) {
+      const [container, slot] = k.split(":").map(Number);
+      const it = S.state.bags.find((b) => b.id === container)?.items.find((x) => x.slot === slot);
+      if (!it) continue;
+      S.queue = S.queue.filter((x) => keyOf(x) !== `rm:${container}:${slot}`);
+      S.queue.push({ op: "remove_item", container, slot, label: it.name });
+    }
+    S.ui.isel = [];
+    queueChanged();
+  };
+}
+
+// The item window: what the game shows for an item (name, slot, races, its help text, level and jobs), then where it
+// is. One box for the page, kept outside the panel so redraws leave it alone.
+const itemInfoCache = {};
+function itemTip() {
+  let tip = $("#itip");
+  if (!tip) { tip = document.createElement("div"); tip.id = "itip"; tip.className = "hidden"; document.body.appendChild(tip); }
+  return tip;
+}
+async function itemInfo(id) {
+  const key = `${S.lang}:${id}`;
+  if (!itemInfoCache[key]) itemInfoCache[key] = api(`/api/item?id=${id}`).catch((e) => { delete itemInfoCache[key]; throw e; });
+  return itemInfoCache[key];
+}
+function tipHtml(info, row) {
+  const g = info.gear;
+  const head = g ? [g.slots.length ? `[${g.slots.join("/")}]` : "", g.skill ? `(${g.skill})` : "", g.races || ""].filter(Boolean).join(" ") : "";
+  const lines = [];
+  if (g && g.dmg) lines.push(L(`DMG:${g.dmg} Delay:${g.delay}`, `Ｄ${g.dmg} 隔${g.delay}`));
+  const where = [];
+  if (row?.dataset.k) {
+    const [bag, slot] = row.dataset.k.split(":").map(Number);
+    const b = S.state.bags.find((x) => x.id === bag), it = b?.items.find((x) => x.slot === slot);
+    if (it) {
+      where.push(`${esc(b.name)}${it.qty > 1 ? ` × ${it.qty}` : ""}${it.worn ? ` · ${L("equipped", "装備中")}（${esc(it.worn)}）` : ""}`);
+      where.push(`${L("Got", "入手日時")}: ${gotText(it.got)}`);
+    }
+  }
+  return `<div class="itip-top">${info.icon ? `<img class="icon" src="/icons/${info.id}.png" alt="" width="32" height="32">` : ""}
+      <div><b>${esc(info.name)}</b>${info.rare ? ' <span class="tag">Rare</span>' : ""}${info.ex ? ' <span class="tag">Ex</span>' : ""}
+      ${info.en ? `<div class="muted small">${esc(info.en)}</div>` : ""}</div></div>
+    ${head ? `<div class="itip-slot">${esc(head)}</div>` : ""}
+    ${info.help || lines.length ? `<div class="itip-help">${esc([...lines, info.help || ""].filter(Boolean).join("\n"))}</div>` : ""}
+    ${g && (g.level || g.jobs) ? `<div class="itip-jobs">Lv.${g.level} ${esc(g.jobs)}</div>` : ""}
+    <div class="itip-more muted small">${[info.type ? esc(info.type) : "", info.stack > 1 ? L(`stacks to ${info.stack}`, `スタック ${info.stack}`) : ""].filter(Boolean).join("  ·  ")}
+      ${where.length ? `<br>${where.join("<br>")}` : ""}</div>`;
+}
+// Bound once on the panel (it outlives redraws): a redraw only hides the window, and the next move over a row shows it.
+function bindItemTips(p) {
+  const tip = itemTip();
+  tip.classList.add("hidden");
+  if (p.dataset.tips) return;
+  p.dataset.tips = "1";
+  p.addEventListener("error", (e) => { if (e.target.tagName === "IMG") e.target.classList.add("gone"); }, true);
+  let shown = null, at = { clientX: 0, clientY: 0 };
+  const place = (e) => {
+    const pad = 16, w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = e.clientX + pad, y = e.clientY + pad;
+    if (x + w > innerWidth - 8) x = e.clientX - w - pad;
+    if (y + h > innerHeight - 8) y = Math.max(8, innerHeight - h - 8);
+    tip.style.left = `${Math.max(8, x)}px`; tip.style.top = `${y}px`;
+  };
+  p.addEventListener("mouseover", async (e) => {
+    const row = e.target.closest("[data-iid]");
+    if (row === shown) return;
+    shown = row;
+    if (!row) { tip.classList.add("hidden"); return; }
+    try {
+      const info = await itemInfo(row.dataset.iid);
+      if (shown !== row || !row.isConnected) return;
+      tip.innerHTML = tipHtml(info, row);
+      tip.classList.remove("hidden");
+      place(at);
+    } catch { /* no window for this one */ }
+  });
+  p.addEventListener("mousemove", (e) => { at = { clientX: e.clientX, clientY: e.clientY }; if (shown && !tip.classList.contains("hidden")) place(e); });
+  p.addEventListener("mouseleave", () => { shown = null; tip.classList.add("hidden"); });
+}
+
 // a card of on/off things (warps, attachments...): one request per item, or one "all" request
 function checklist(op, field, items, have, title, note, attr) {
   const all = queued((r) => r.op === op && r[field] === "all");
@@ -1082,18 +1266,13 @@ const TABS = {
     html() {
       const s = S.state, c = S.catalog, ui = S.ui;
       const gq = queued((r) => r.op === "set_gil");
-      const bags = s.bags.map((b) => `<div class="bag"><h4>${esc(b.name)} <span class="muted small">${b.used}/${b.size}</span></h4>
-        ${b.items.length ? `<div class="list">${b.items.map((it) => {
-          const rq = queued((r) => r.op === "remove_item" && r.container === b.id && r.slot === it.slot);
-          return `<div class="item ${rq ? "pending" : ""}"><span class="grow">${esc(it.name)}${it.qty > 1 ? ` × ${it.qty}` : ""} ${it.equipped ? `<span class="tag main">${L("equipped", "装備中")}</span>` : ""}</span>
-            <button class="danger" data-rm="${b.id}:${it.slot}" data-label="${esc(it.name)}" ${rq ? "disabled" : ""}>${L("Remove", "削除")}</button></div>`;
-        }).join("")}</div>` : `<p class="muted small">${L("empty", "空")}</p>`}</div>`).join("");
+      const bags = bagsHtml(s);
       const f = ib(), data = ui.ibData;
       if (!data && !ui.ibLoading) browseItems();
       const results = data ? data.items.map((it) => {
         // (Japanese page: the English name too, since some items share a Japanese name, e.g. both ケアル scrolls)
         const sub = [it.en || "", it.level ? `Lv ${it.level}` : "", it.jobs, it.stack > 1 ? L(`stack ${it.stack}`, `スタック ${it.stack}`) : ""].filter(Boolean).join("  ·  ");
-        return `<div class="item"><span class="grow"><span class="${it.blocked ? "muted" : ""}">${esc(it.name)}</span>
+        return `<div class="item" data-iid="${it.id}">${iconImg(it.id)}<span class="grow"><span class="${it.blocked ? "muted" : ""}">${esc(it.name)}</span>
           ${it.rare ? '<span class="tag">Rare</span>' : ""}${it.ex ? '<span class="tag">Ex</span>' : ""}
           ${sub ? `<br><span class="muted small">${esc(sub)}</span>` : ""}</span>
           ${it.blocked ? `<span class="muted small">${esc(it.blocked)}</span>` : `<button data-add="${it.id}" data-label="${esc(it.name)}" data-rare="${it.rare ? 1 : 0}">${L("Add", "追加")}</button>`}</div>`;
@@ -1142,7 +1321,7 @@ const TABS = {
             Rareアイテムは1キャラクターに1つだけです。レベル${c.max_level}を超える装備、通貨、リンクシェルは渡せません。
             ポストに送ると、指定した差出人からの宅配として届きます。ゲーム内のモグハウスや宅配のモーグリから受け取ってください。`)}</p></div>
         ${deliveryCard()}
-        <h3>${L("Bags", "収納")}</h3><div class="grid2">${bags}</div>`;
+        ${bags}`;
     },
     bind(p) {
       const s = S.state;
@@ -1208,6 +1387,8 @@ const TABS = {
         const [container, slot] = b.dataset.rm.split(":").map(Number);
         enqueue({ op: "remove_item", container, slot, label: b.dataset.label });
       });
+      bindBags(p);
+      bindItemTips(p);
     },
   },
 
