@@ -20,7 +20,7 @@ require('modules/module_utils')
 
 local m = {} -- (a plain table: this file overrides nothing)
 
-local VERSION = '2.5.2'
+local VERSION = '2.5.3'
 local PREFIX = 'xifedit:'
 local COOP_CONFIG = 'modules/custom/lua/coop_config.lua'     -- written by the launcher at every PLAY
 
@@ -953,7 +953,24 @@ function edits.remove(player, bag, slot, id)
     local items = loadItems()
     local name = items and items[id] and items[id].name or ('item ' .. id)
     local jaName = q(tok('it', id, name))
-    if not player:delItem(id, qty, bag) then
+    -- (2.5.3) delItemAt takes the stack in this very slot. delItem takes from the first stack of the item it finds in the
+    -- bag, so with two stacks of one item it emptied the wrong one, and the next removal found too few and failed.
+    -- A server without delItemAt: delItem only when this slot holds the bag's first stack of the item.
+    local okAt, removed = pcall(function() return player:delItemAt(id, qty, bag, slot) end)
+    if not okAt then
+        for s = 0, slot - 1 do
+            local okS, other = pcall(function() return player:getStorageItem(bag, s, IN_BAG) end)
+            if okS and other and other:getID() == id then
+                return nil, L(string.format('This server can only remove the first stack of %s in the %s: remove that one first.',
+                    name, BAGS[bag].name), string.format('このサーバーでは、%sにある%sは最初のスタックからしか削除できません。先にそちらを削除してください。',
+                    BAGS[bag].ja, jaName))
+            end
+        end
+
+        removed = player:delItem(id, qty, bag)
+    end
+
+    if not removed then
         return nil, L('The server would not remove ' .. name .. '.', 'サーバーが' .. jaName .. 'を削除できませんでした。')
     end
 

@@ -12,6 +12,9 @@ It also comes as a window **inside the game**: an Ashita add-on that edits your 
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
 
+**New in 2.5.3**
+- Fixed: with several stacks of one item, removing one in the game could take from another stack of it (the server's `delItem` takes from the first stack it finds), and removing the next one then failed. Removals now take the stack in the slot you picked (`delItemAt`). Needs the server half 2.5.3 in the world: **Restart map server** on the bar (between games), or STOP and PLAY.
+
 **New in 2.5.2**
 - The Bags tab no longer leaves a scroll bar: the help moved into a **?** beside the sort buttons, the header stays on one line, the tab list is more compact on short windows, and the tiles fit the room really left (up to 64 px tall on big screens). While the world runs the tab looks again every 15 seconds, so it switches to removing at once as soon as the world is ready. The restart bar follows the page's language.
 

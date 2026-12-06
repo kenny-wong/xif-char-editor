@@ -243,7 +243,28 @@ class ServerModuleTests(unittest.TestCase):
                     end
                     return nil
                 end
-                function p:delItem(id, qty, bag) self.deleted = { id, qty, bag } return true end
+                -- as the server: delItem takes from the bag's first stack of the item, delItemAt from that slot
+                function p:delItem(id, qty, bag)
+                    for s = 0, 80 do
+                        local st = self.stored[bag .. ':' .. s]
+                        if st and st.id == id then
+                            if st.qty < qty then return false end
+                            st.qty = st.qty - qty
+                            if st.qty == 0 then self.stored[bag .. ':' .. s] = nil end
+                            self.deleted = { id, qty, bag, s }
+                            return true
+                        end
+                    end
+                    return false
+                end
+                function p:delItemAt(id, qty, bag, slot)
+                    local st = self.stored[bag .. ':' .. slot]
+                    if not st or st.id ~= id or st.qty < qty then return false end
+                    st.qty = st.qty - qty
+                    if st.qty == 0 then self.stored[bag .. ':' .. slot] = nil end
+                    self.deleted = { id, qty, bag, slot }
+                    return true
+                end
                 return p
             end
             GetItemByID = function(id) return { getReqLvl = function() return id == 12345 and 99 or 0 end } end
@@ -423,11 +444,36 @@ class ServerModuleTests(unittest.TestCase):
         self.assertTrue(self.run_cmd("remove 5 3 4096", player=p)[0].startswith("xifedit:error|That item is no longer"))
         said = self.run_cmd("remove 5 3 4112", player=p)
         self.assertEqual(said[0], "xifedit:done|7 x potion removed from the Mog Satchel.")
-        self.assertEqual(list(p.deleted.values()), [4112, 7, 5])
+        self.assertEqual(list(p.deleted.values()), [4112, 7, 5, 3])
         p.deleted = None
+        p.stored["5:3"] = self.lua.table_from({"id": 4112, "qty": 7})
         p.equipped = self.lua.table_from({1: 5, 2: 3})
         self.assertIn("equipped: take it off first", self.run_cmd("remove 5 3 4112", player=p)[0])
         self.assertIsNone(p.deleted)
+
+    def test_remove_the_right_stack_of_several(self):
+        """Three stacks of one item (12, 12, 2): removing the 2 takes that stack, not 2 from the first 12, so removing
+        the 12s after it still works (2.5.2 and before: 15 of 17 removed, two refused)."""
+        p = self.player()
+        for slot, qty in ((40, 12), (63, 12), (70, 2)):
+            p.stored[f"0:{slot}"] = self.lua.table_from({"id": 859, "qty": qty})
+        for slot in (70, 40, 63):
+            said = self.run_cmd(f"remove 0 {slot} 859", player=p)
+            self.assertTrue(said[0].startswith("xifedit:done|"), f"slot {slot}: {said[0]}")
+            self.assertEqual(list(p.deleted.values())[3], slot, "taken from that slot")
+        self.assertEqual(len(list(p.stored.keys())), 0, "all three stacks gone")
+
+    def test_remove_without_delItemAt(self):
+        """A server without delItemAt: delItem only for the bag's first stack of the item (it takes from that one)."""
+        p = self.player()
+        p.delItemAt = None
+        p.stored["0:40"] = self.lua.table_from({"id": 859, "qty": 12})
+        p.stored["0:70"] = self.lua.table_from({"id": 859, "qty": 2})
+        said = self.run_cmd("remove 0 70 859", player=p)
+        self.assertIn("first stack", said[0])
+        self.assertEqual(p.stored["0:40"].qty, 12, "nothing taken")
+        self.assertTrue(self.run_cmd("remove 0 40 859", player=p)[0].startswith("xifedit:done|"))
+        self.assertTrue(self.run_cmd("remove 0 70 859", player=p)[0].startswith("xifedit:done|"), "now it is the first")
 
     def test_live_requests_from_the_desktop_app(self):
         """While the world runs, the app's requests (log/xifedit-live-in.txt) go through the same remove, for a
@@ -464,7 +510,7 @@ class ServerModuleTests(unittest.TestCase):
         self.assertTrue(answers[1].startswith("7-2|error|That item is no longer in that slot"))
         self.assertTrue(answers[2].startswith("7-3|offline|"), "a character who isn't logged in")
         self.assertTrue(answers[3].startswith("7-4|error|Unknown request"), "only removals")
-        self.assertEqual(list(p.deleted.values()), [4112, 2, 0])
+        self.assertEqual(list(p.deleted.values()), [4112, 2, 0, 4])
         g.files[live.input] = "8-1 21828 ja remove 0 4 4112\n"
         g.coop_file = "return { hosting = true, world = 'w' }"                 # hosting co-op: refused as in game
         p.deleted = None
