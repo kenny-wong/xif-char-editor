@@ -138,7 +138,7 @@ html:lang(ja) .face.current span::after { content: " 現在"; }
 .list .item .grow.clip { min-width: 0; }
 .list .item .info { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* the Bags tab: one bag at a time, every item on one screen (up to 80: 5 columns x 16 rows at 32 px), the game's icons,
+/* the Bags tab: one bag at a time, every item on one screen (up to 80), the game's icons,
    picking several items, sorting; the item window on hover */
 .icon { width: 32px; height: 32px; flex: none; }
 .icon.gone { visibility: hidden; }
@@ -155,7 +155,7 @@ html:lang(ja) .face.current span::after { content: " 現在"; }
 .tile.sel { background: #1c2c46; box-shadow: inset 3px 0 0 var(--accent2); }
 .tile.pending { background: #241f36; opacity: .7; }
 .tile input { margin: 0; flex: none; width: calc(var(--th) * .34); height: calc(var(--th) * .34); max-width: 18px; max-height: 18px; }
-.tile .icon { width: min(40px, calc(var(--th) - 6px)); height: min(40px, calc(var(--th) - 6px)); }
+.tile .icon { width: min(48px, calc(var(--th) - 8px)); height: min(48px, calc(var(--th) - 8px)); }
 .tile .tname { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
 .tile .tline, .tile .tsub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile .tline { font-size: max(13px, calc(var(--th) * .33)); }
@@ -189,3 +189,15 @@ main.wide aside { display: none; }
 #restarts .rline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 #restarts .rline.bad { color: #ffb3b3; }
 #restarts .rline.ok { color: var(--ok); }
+.bagbar .help { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;
+  border: 1px solid var(--line); color: var(--muted); font-size: 12px; cursor: help; }
+.bagbar .help:hover, .bagbar .help:focus { color: var(--text); border-color: var(--accent2); }
+/* the header stays one line (the status pills give way, the last one first) and the tab list fits a short window, so
+   the Bags tab can show a whole bag without the page scrolling */
+@media (min-width: 1101px) {
+  header { flex-wrap: nowrap; }
+  header .status { flex-wrap: nowrap; overflow: hidden; min-width: 0; }
+  header .pill { white-space: nowrap; flex: none; }
+}
+@media (max-height: 860px) { nav { gap: 1px; } nav button { padding: 5px 10px; } }
+@media (max-height: 700px) { nav button { padding: 3px 10px; font-size: 13px; } }

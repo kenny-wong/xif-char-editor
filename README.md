@@ -12,6 +12,9 @@ It also comes as a window **inside the game**: an Ashita add-on that edits your 
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
 
+**New in 2.5.2**
+- The Bags tab no longer leaves a scroll bar: the help moved into a **?** beside the sort buttons, the header stays on one line, the tab list is more compact on short windows, and the tiles fit the room really left (up to 64 px tall on big screens). While the world runs the tab looks again every 15 seconds, so it switches to removing at once as soon as the world is ready. The restart bar follows the page's language.
+
 **New in 2.5.1**
 - Fixed: removing an item from the bags in the game (the in-game editor, and the Bags tab while you play) was always refused as "no longer in that slot", and shrinking a bag could say slots were full. The server half read the main hand's gear instead of the bag's slot. Needs the server half 2.5.1 in the world: **Restart map server** on the bar at the top (between games), or STOP and PLAY.
 

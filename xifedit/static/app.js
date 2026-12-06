@@ -440,6 +440,7 @@ async function loadStatus() {
   pills.push(st.map_running ? `<span class="pill bad">${L("World running — edits blocked (STOP it in the launcher)", "ワールド起動中：編集できません（ランチャーで STOP してください）")}</span>`
     : `<span class="pill ok">${L("World stopped — safe to edit", "ワールド停止中：編集できます")}</span>`);
   pills.push(`<span class="pill">${L(`Era: ${esc(st.era.join(", "))} · cap ${st.max_level}`, `時代設定：${esc(st.era.join("、"))} · レベル上限 ${st.max_level}`)}</span>`);
+  if (S.restarts && !S.restartBusy) drawRestarts();                // its texts follow a language switch
   if (S.lang === "ja" && st.names_ja === false)
     pills.push(`<span class="pill note">ゲーム内の名前はFFXIのクライアントから読み込みますが、読み込めなかったため英語で表示しています</span>`);
   $("#status").innerHTML = pills.join("");
@@ -733,15 +734,14 @@ function bagsHtml(s) {
   return `<div class="bagtabs">${tabs}<span class="grow"></span>${mode}</div>
     <div class="bagbar"><span class="muted small">${L("Sort", "並び順")}</span>${sorts}
       ${free.length ? `<label class="small"><input type="checkbox" id="bagAll" ${allOn ? "checked" : ""}> ${L("all", "すべて")}</label>` : ""}
+      <span class="help" tabindex="0" title="${esc(L(`Click items to pick them (Shift+click picks every item between; a group's header picks the group). Hover over an item for the game's item window.
+The time under each item is when the editor first saw it in the bag: the world doesn't record it. "Before tracking": it was there before ${gotText(s.items_since)}.`,
+      `アイテムをクリックで選択（Shift+クリックで間もまとめて選択、グループの見出しでグループごと選択）。マウスを乗せるとゲームのアイテム説明が出ます。
+各アイテムの日時は、エディターが収納の中に初めて見つけた日時です（ワールドには記録されません）。「記録開始前」は ${gotText(s.items_since)} より前からあったものです。`))}${live.why && !canRemove ? esc("\n\n" + live.why) : ""}">?</span>
       <span class="grow"></span>
       <button class="danger" id="rmPicked" ${n && canRemove ? "" : "disabled"}>${L(`Remove ${n || ""} picked`, `選択した${n || ""}件を削除`)}</button>
       <button class="ghost" id="pickNone" ${n ? "" : "disabled"}>${L("Clear", "解除")}</button></div>
-    ${items.length ? `<div class="tiles">${tiles}</div>` : `<p class="muted">${L("This bag is empty.", "この収納は空です。")}</p>`}
-    ${live.why && !canRemove ? `<p class="small warnline">${esc(live.why)}</p>` : ""}
-    <p class="muted small">${L(`Click items to pick them (Shift+click picks every item between). Hover over an item for the game's item window.
-      The time under each item is when the editor first saw it in the bag (the world doesn't record it; "before tracking": it was there before ${gotText(s.items_since)}).`,
-      `アイテムをクリックで選択（Shift+クリックで間もまとめて選択）。マウスを乗せるとゲームのアイテム説明が出ます。
-      各アイテムの日時は、エディターが収納の中に初めて見つけた日時です（ワールドには記録されません。「記録開始前」は ${gotText(s.items_since)} より前からあったもの）。`)}</p>`;
+    ${items.length ? `<div class="tiles">${tiles}</div>` : `<p class="muted">${L("This bag is empty.", "この収納は空です。")}</p>`}`;
 }
 
 // what to remove ([{bag, slot, item, name}]) for these bag keys
@@ -780,17 +780,20 @@ async function removeFromBags(picks) {
 
 // Every item of the bag on one screen: as many columns as it takes for the rows to fit the window's height (tiles no
 // narrower than 150 px; past that the page scrolls).
-// As big as the screen allows: the tallest tiles (32 to 56 px; their text and icon grow with them) whose rows fit the
+// As big as the screen allows: the tallest tiles (32 to 64 px; their text and icon grow with them) whose rows fit the
 // window's height, each tile at least 5 times as wide as it is tall. Tiles run down the columns, like a list, so a
 // group's header (one tile's room) sits above its items; a header that would end a column moves to the next one.
 // Past the smallest size the page scrolls.
-const TILE_MIN_H = 32, TILE_MAX_H = 56, TILE_RATIO = 5;
-function fitTiles() {
+const TILE_MIN_H = 32, TILE_MAX_H = 64, TILE_RATIO = 5, TILE_NARROWEST = 130;
+function fitTiles(reserve = 0) {
   const grid = $("#panel .tiles");
   if (!grid) return;
   grid.querySelectorAll(".gap").forEach((e) => e.remove());
   const cells = [...grid.children];
-  const availH = innerHeight - (grid.getBoundingClientRect().top + window.scrollY) - 14, W = grid.clientWidth;
+  // the room under the grid: the panel's padding and border, then the page's margin
+  const px = (el, prop) => parseFloat(getComputedStyle(el)[prop]) || 0;
+  const below = px($("#panel"), "paddingBottom") + px($("#panel"), "borderBottomWidth") + px($("main"), "paddingBottom") + 2;
+  const availH = innerHeight - (grid.getBoundingClientRect().top + window.scrollY) - below - reserve, W = grid.clientWidth;
   const lay = (rows) => {                       // where the gaps go, and how many cells that makes
     const gaps = [];
     let at = 0;
@@ -805,7 +808,11 @@ function fitTiles() {
     const l = lay(Math.max(1, Math.floor(availH / h)));
     if (W / l.cols >= h * TILE_RATIO) pick = { ...l, h };
   }
-  if (!pick) {                                  // a small window: the smallest tiles, as many columns as fit, then scroll
+  if (!pick) {                                  // a small window: the smallest tiles, a little narrower if that fits it all
+    const l = lay(Math.max(1, Math.floor(availH / TILE_MIN_H)));
+    if (W / l.cols >= TILE_NARROWEST) pick = { ...l, h: TILE_MIN_H };
+  }
+  if (!pick) {                                  // smaller still: as many columns as fit, and the page scrolls
     const cols = Math.max(1, Math.floor(W / (TILE_MIN_H * TILE_RATIO)));
     let rows = Math.ceil(cells.length / cols), l = lay(rows);
     while (l.cols > cols) l = lay(++rows);
@@ -815,6 +822,10 @@ function fitTiles() {
   grid.style.setProperty("--th", `${pick.h}px`);
   grid.style.gridTemplateRows = `repeat(${pick.rows}, ${pick.h}px)`;
   grid.style.gridTemplateColumns = `repeat(${pick.cols}, minmax(0, 1fr))`;
+  // whatever sits below the grid in the panel (its padding, the page's margin) must fit too: if the panel still ends
+  // below the window, fit again in that much less height
+  const over = Math.ceil($("#panel").getBoundingClientRect().bottom + parseFloat(getComputedStyle($("main")).paddingBottom) - innerHeight);
+  if (over > 0 && !reserve && pick.h > TILE_MIN_H) fitTiles(over + 2);
 }
 window.addEventListener("resize", () => { if (S.tab === "bags") fitTiles(); });
 
@@ -864,9 +875,10 @@ function bindBags(p) {
   });
 }
 
-// While playing, the Bags tab looks again every 15 s, so items got in the game show up (not while an item window is open).
+// While the world runs, the Bags tab looks again every 15 s: items got in the game show up, and a world that wasn't
+// ready (still starting, the character not logged in yet) is noticed once it is. Not while an item window is open.
 setInterval(() => {
-  if (S.tab !== "bags" || (S.state?.live || {}).mode !== "live" || document.hidden) return;
+  if (S.tab !== "bags" || (S.state?.live || {}).mode === "stopped" || document.hidden) return;
   if (!$("#itip")?.classList.contains("hidden") || !$("#modal").classList.contains("hidden")) return;
   loadState().catch(() => {});
 }, 15000);
@@ -1851,7 +1863,6 @@ document.querySelectorAll("#langPick [data-lang]").forEach((b) => b.onclick = ()
 $("#applyBtn").onclick = apply;
 $("#clearBtn").onclick = () => { S.queue = []; S.bypass = []; queueChanged(); };
 setInterval(() => loadStatus().then(() => { if (S.queue.length) schedulePlan(); }).catch(() => {}), 15000);
-boot();
+boot().then(checkRestarts);              // (after the status: the bar is written in the page's language)
 checkUpdate();
-checkRestarts();
 setInterval(checkRestarts, 30000);
