@@ -287,10 +287,10 @@ class ServiceTests(unittest.TestCase):
             {"k": "pop", "name": "Deviator", "area": "Promyvion-Vahzl", "npc": "???"},
             {"k": "pop", "name": "Gate Keeper", "area": "Some Place", "npc": "a door"}])
         self.assertEqual(self.svc.item_uses(2), [
-            {"k": "quest", "name": "Quest 0/15", "area": "San d'Oria"},
+            {"k": "quest", "name": "Quest 0/15", "area": "San d'Oria", "en": "Lizard Skins"},
             {"k": "quest", "name": "Odd One", "area": "Other Areas"}])
         self.assertEqual(self.svc.item_uses(3), [
-            {"k": "mission", "name": "The Temple of Uggalepih", "area": "Rise of the Zilart"},
+            {"k": "mission", "name": "The Temple of Uggalepih", "area": "Rise of the Zilart", "en": "The Temple of Uggalepih"},
             {"k": "mission", "name": "Three Paths", "area": "COP"},
             {"k": "trade", "name": "Mining Point", "area": "Konschtat Highlands"},
             {"k": "battle", "name": "Charming Trio", "area": "Balga's Dais"}])
@@ -323,11 +323,21 @@ class UsesLinesTests(unittest.TestCase):
     def run_js(self, uses, lang="en"):
         src = U._read(os.path.join(ROOT, "xifedit", "static", "app.js"))
         part = src[src.index("const USE_MAX"):src.index("function tipHtml(")]
+        self.assertIn("function wikiLink(", part)
         esc = re.search(r"^const esc = .*$", src, re.M).group(0)
         js = (f"const S = {{ lang: {json.dumps(lang)} }};\nconst L = (en, ja) => (S.lang === 'ja' ? ja : en);\n{esc}\n"
               f"{part}\nprocess.stdout.write(JSON.stringify([usesLines({json.dumps(uses)}), usesHtml({json.dumps(uses)})]));")
         out = subprocess.run([node(), "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout
         return json.loads(out)
+
+    def run_js_all(self, uses):
+        """How many lines usesHtml shows with no limit (a window kept open by a click)."""
+        src = U._read(os.path.join(ROOT, "xifedit", "static", "app.js"))
+        part = src[src.index("const USE_MAX"):src.index("function tipHtml(")]
+        esc = re.search(r"^const esc = .*$", src, re.M).group(0)
+        js = (f"const S = {{ lang: 'en' }};\nconst L = (en, ja) => (S.lang === 'ja' ? ja : en);\n{esc}\n{part}\n"
+              f"process.stdout.write(String((usesHtml({json.dumps(uses)}, Infinity).match(/class=\"iuse\"/g) || []).length));")
+        return int(subprocess.run([node(), "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
     def test_lines(self):
         uses = [{"k": "pop", "name": "Deviator", "area": "Promyvion-Vahzl", "npc": "???"},
@@ -348,8 +358,29 @@ class UsesLinesTests(unittest.TestCase):
         lines, html = self.run_js(uses)
         self.assertIn("Q&lt;0&gt;", lines[0])
         self.assertIn("+3 more", html)
+        self.assertEqual(self.run_js_all(uses), 11)
         self.assertEqual(html.count('class="iuse"'), 8)
         self.assertEqual(self.run_js([]), [[], ""])
+
+    def test_wiki_links(self):
+        uses = [{"k": "pop", "name": "Deviator", "area": "Promyvion-Vahzl", "npc": "???"},
+                {"k": "quest", "name": "Lizard Skins", "area": "San d'Oria", "en": "Lizard Skins"},
+                {"k": "trade", "name": "Shami", "area": "Port Jeuno"}, {"k": "trade", "name": "a door", "area": "X"}]
+        lines, _html = self.run_js(uses)
+        self.assertIn('href="https://www.bg-wiki.com/index.php?search=Deviator&amp;title=Special%3ASearch&amp;go=Go"', lines[0])
+        self.assertIn('target="_blank" rel="noopener"', lines[0])
+        self.assertIn("search=Lizard%20Skins&amp;", lines[1])
+        self.assertIn("search=Shami&amp;", lines[2])
+        self.assertNotIn("<a", lines[3])                     # nothing to look up for "a door"
+        self.assertNotIn(">???<", lines[0])                  # nor for a ???
+
+    def test_japanese_names_go_to_the_japanese_wiki(self):
+        uses = [{"k": "quest", "name": "カマドに火をつけて", "area": "バストゥーク", "en": "A Flash in the Pan"},
+                {"k": "pop", "name": "Deviator", "area": "プロミヴォン・ヴァズ", "npc": "???"}]
+        lines, _html = self.run_js(uses, "ja")
+        self.assertIn("https://wiki.ffo.jp/search.cgi?", lines[0])
+        self.assertIn("qf=%E3%82%AB%E3%83%9E%E3%83%89", lines[0])
+        self.assertIn("bg-wiki.com", lines[1])               # NM names are English: BG Wiki
 
     def test_japanese(self):
         lines, html = self.run_js([{"k": "pop", "name": "Deviator", "area": "プロミヴォン・ヴァズ", "npc": "???"}], "ja")

@@ -734,13 +734,13 @@ function bagsHtml(s) {
     stopped: `<span class="pill" title="${L("Removals line up under Pending changes; Apply writes them.", "削除は「変更予定」に並び、「書き込む」で書き込みます。")}">${L("World stopped", "ワールド停止中")}</span>`,
   }[live.mode] || `<span class="pill warn" title="${esc(live.why || "")}">${L("World running: can't remove now", "ワールド起動中：今は削除不可")}</span>`;
   const canRemove = live.mode === "live" || live.mode === "stopped";
-  const help = L(`Pick items: click one, Shift+click for every item between, drag a box over several (starting on a picked item unpicks), or a group's box for the whole group.
+  const help = L(`Pick items: tick an item's box (or Ctrl+click it), Shift+click for every item between, drag a box over several (starting on a picked item unpicks), or a group's box for the whole group.
 Keyboard: arrows move (Up/Down down the list, Left/Right across), Space picks, Shift+arrow picks while moving, Ctrl+A picks the bag, Esc clears, Delete removes the picked items.
-Hover over an item (or move to it with the arrows) for the game's item window.
+Hover over an item (or move to it with the arrows) for the game's item window, with what the item is used for. Click the item to keep the window open: its names (NMs, quests, missions, NPCs) open their wiki page in your browser. ×, Esc or a click elsewhere closes it.
 The time under each item is when the editor first saw it in the bag: the world doesn't record it. "Before tracking": it was there before ${gotText(s.items_since)}.`,
-    `選択：クリックで1つ、Shift+クリックで間をまとめて、ドラッグで囲んだものをまとめて（選択済みのアイテムから始めると解除）、グループの見出しのチェックでグループごと。
+    `選択：チェックボックス（または Ctrl+クリック）で1つ、Shift+クリックで間をまとめて、ドラッグで囲んだものをまとめて（選択済みのアイテムから始めると解除）、グループの見出しのチェックでグループごと。
 キーボード：矢印で移動（上下はリストの順、左右は隣の列）、Space で選択・解除、Shift+矢印で移動しながら選択、Ctrl+A で収納のすべて、Esc で解除、Delete で選択したアイテムを削除。
-アイテムにマウスを乗せる（または矢印で移る）と、ゲームのアイテム説明が出ます。
+アイテムにマウスを乗せる（または矢印で移る）と、ゲームのアイテム説明と用途が出ます。アイテムをクリックすると説明が残り、名前（NM、クエスト、ミッション、NPC）をクリックするとブラウザで Wiki のページが開きます。×、Esc、ほかの場所のクリックで閉じます。
 各アイテムの日時は、エディターが収納の中に初めて見つけた日時です（ワールドには記録されません）。「記録開始前」は ${gotText(s.items_since)} より前からあったものです。`);
   return `<div class="bagtabs">${tabs}<span class="grow"></span>${mode}</div>
     <div class="bagbar"><span class="muted small">${L("Sort", "並び順")}</span>${sorts}
@@ -750,7 +750,7 @@ The time under each item is when the editor first saw it in the bag: the world d
       <span class="picked ${n ? "" : "muted"}">${L(`${n} picked`, `${n}件を選択中`)}</span>
       <button class="danger big" id="rmPicked" ${n && canRemove ? "" : "disabled"}>${L(`Remove ${n || ""} picked`, `選択した${n || ""}件を削除`)}</button>
       <button class="ghost" id="pickNone" ${n ? "" : "disabled"}>${L("Clear", "解除")}</button>
-      <span class="muted small">${L("drag · Shift+click · arrows + Space · Delete", "ドラッグ・Shift+クリック・矢印＋Space・Delete")}</span></div>
+      <span class="muted small">${L("box / Ctrl+click · Shift+click · drag · arrows + Space · Delete · click: item window", "チェック／Ctrl+クリック・Shift+クリック・ドラッグ・矢印＋Space・Delete・クリック：説明を固定")}</span></div>
     <div class="tiles">${tiles}</div>` : `<p class="muted">${L("This bag is empty.", "この収納は空です。")}</p>`}`;
 }
 
@@ -867,10 +867,13 @@ function bindBags(p) {
     else { S.ui.bagSort = k; S.ui.bagDir = first; }
     render();
   });
-  // a click on a tile or its box picks it; Shift picks the run from the last one picked, in the order shown
+  // a click on a tile's box (or Ctrl+click) picks it; Shift picks the run from the last one picked, in the order shown.
+  // A plain click on the tile keeps its item window open (with its links).
   rows.forEach((row) => {
     row.onclick = (e) => {
-      if (S.ui.dragged || e.target.closest("button") || !usable(row)) return;
+      if (S.ui.dragged || e.target.closest("button")) return;
+      if (!e.target.matches("[data-isel]") && !e.shiftKey && !e.ctrlKey && !e.metaKey) { S.pinTip?.(row, e); return; }
+      if (!usable(row)) return;
       if (e.target.matches("[data-isel]")) e.preventDefault();          // the redraw sets the box
       const k = row.dataset.k, on = !picked().includes(k);
       let keys = [k];
@@ -1018,9 +1021,19 @@ async function itemInfo(id) {
   if (!itemInfoCache[key]) itemInfoCache[key] = api(`/api/item?id=${id}`).catch((e) => { delete itemInfoCache[key]; throw e; });
   return itemInfoCache[key];
 }
-// What the item is for (service.item_uses + _craft_uses): one line per use, the same NPC in many areas on one line,
-// at most `max` lines and then "+N more".
+// What the item is for (service.item_uses + _craft_uses): one line per use, the same NPC in many areas on one line.
+// Names are links to a wiki page (the window opens them once it is kept open by a click): the Japanese page's Japanese
+// names to FF11用語辞典, everything else (and NM / NPC names, which are English there too) to BG Wiki, by English name.
 const USE_MAX = 8;
+const WIKI_EN = (q) => `https://www.bg-wiki.com/index.php?search=${encodeURIComponent(q)}&title=Special%3ASearch&go=Go`;
+const WIKI_JA = (q) => `https://wiki.ffo.jp/search.cgi?CCC=%E6%84%9B&Command=Search&qf=${encodeURIComponent(q)}&order=match&ffotype=title&type=title`;
+function wikiUrl(shown, en) {
+  return S.lang === "ja" && /[^\x00-\x7f]/.test(shown) ? WIKI_JA(shown) : WIKI_EN(en || shown);
+}
+function wikiLink(shown, en, cls = "") {
+  if (!shown || shown === "???" || /^(a door|扉)$/.test(shown)) return esc(shown);         // (nothing to look up)
+  return `<a class="wiki ${cls}" href="${esc(wikiUrl(shown, en))}" target="_blank" rel="noopener">${esc(shown)}</a>`;
+}
 function usesLines(uses) {
   const lines = [], trades = new Map();
   const k = (en, ja) => `<span class="iuse-k">${L(en, ja)}</span>`;
@@ -1033,14 +1046,15 @@ function usesLines(uses) {
       continue;
     }
     if (u.k === "pop") {
-      lines.push(L(`${k("Pops", "NM")} <b class="iuse-nm">${esc(u.name)}</b> at ${esc(u.npc)} (${esc(u.area)})`,
-        `${k("NM", "NM")} ${esc(u.area)}の${esc(u.npc)}にトレード → <b class="iuse-nm">${esc(u.name)}</b>`));
+      const nm = wikiLink(u.name, u.name, "iuse-nm");
+      lines.push(L(`${k("Pops", "NM")} <b>${nm}</b> at ${esc(u.npc)} (${esc(u.area)})`,
+        `${k("NM", "NM")} ${esc(u.area)}の${esc(u.npc)}にトレード → <b>${nm}</b>`));
     } else if (u.k === "battle") {
-      lines.push(`${k("Opens", "入場")} ${esc(u.name)}${paren(u.area)}`);
+      lines.push(`${k("Opens", "入場")} ${wikiLink(u.name, u.name)}${paren(u.area)}`);
     } else if (u.k === "quest") {
-      lines.push(`${k("Quest", "クエスト")} ${esc(u.name)}${paren(u.area)}`);
+      lines.push(`${k("Quest", "クエスト")} ${wikiLink(u.name, u.en)}${paren(u.area)}`);
     } else if (u.k === "mission") {
-      lines.push(`${k("Mission", "ミッション")} ${esc(u.name)}${paren(u.area)}`);
+      lines.push(`${k("Mission", "ミッション")} ${wikiLink(u.name, u.en)}${paren(u.area)}`);
     } else if (u.k === "guild") {
       lines.push(L(`${k("Guild", "ギルド")} ${esc(u.name)} guild takes it for points (${esc(u.rank)}+, ${u.points} each)`,
         `${k("ギルド", "ギルド")} ${esc(u.name)}ギルドのポイント対象（${esc(u.rank)}以上・1個 ${u.points}pt）`));
@@ -1056,19 +1070,20 @@ function usesLines(uses) {
   }
   for (const [npc, areas] of trades) {
     const where = areas.length > 2 ? L(`in ${areas.length} areas`, `${areas.length}エリア`) : areas.map(esc).join(", ");
-    lines.push(L(`${k("Trade", "トレード")} to ${esc(npc)} (${where})`, `${k("トレード", "トレード")} ${esc(npc)}（${where}）`));
+    lines.push(L(`${k("Trade", "トレード")} to ${wikiLink(npc, npc)} (${where})`, `${k("トレード", "トレード")} ${wikiLink(npc, npc)}（${where}）`));
   }
   return lines;
 }
-function usesHtml(uses) {
+// at most `max` lines and then "+N more" (a window kept open shows them all)
+function usesHtml(uses, max = USE_MAX) {
   const lines = usesLines(uses);
   if (!lines.length) return "";
-  const shown = lines.slice(0, USE_MAX);
+  const shown = lines.slice(0, max);
   return `<div class="itip-uses"><div class="itip-uses-h">${L("Used for", "用途")}</div>
     ${shown.map((t) => `<div class="iuse">${t}</div>`).join("")}
-    ${lines.length > shown.length ? `<div class="iuse muted">${L(`+${lines.length - shown.length} more`, `ほか${lines.length - shown.length}件`)}</div>` : ""}</div>`;
+    ${lines.length > shown.length ? `<div class="iuse muted">${L(`+${lines.length - shown.length} more (click the item)`, `ほか${lines.length - shown.length}件（アイテムをクリック）`)}</div>` : ""}</div>`;
 }
-function tipHtml(info, row) {
+function tipHtml(info, row, pinned = false) {
   const g = info.gear;
   const head = g ? [g.slots.length ? `[${g.slots.join("/")}]` : "", g.skill ? `(${g.skill})` : "", g.races || ""].filter(Boolean).join(" ") : "";
   const lines = [];
@@ -1082,20 +1097,25 @@ function tipHtml(info, row) {
       where.push(`${L("Got", "入手日時")}: ${gotText(it.got)}`);
     }
   }
-  return `<div class="itip-top">${info.icon ? `<img class="icon" src="/icons/${info.id}.png" alt="" width="32" height="32">` : ""}
-      <div><b>${esc(info.name)}</b>${info.rare ? ' <span class="tag">Rare</span>' : ""}${info.ex ? ' <span class="tag">Ex</span>' : ""}
+  return `${pinned ? `<button class="itip-x" data-tipclose title="${L("Close (Esc)", "閉じる（Esc）")}">×</button>` : ""}
+    <div class="itip-top">${info.icon ? `<img class="icon" src="/icons/${info.id}.png" alt="" width="32" height="32">` : ""}
+      <div><b>${wikiLink(info.name, info.wiki)}</b>${info.rare ? ' <span class="tag">Rare</span>' : ""}${info.ex ? ' <span class="tag">Ex</span>' : ""}
       ${info.en ? `<div class="muted small">${esc(info.en)}</div>` : ""}</div></div>
     ${head ? `<div class="itip-slot">${esc(head)}</div>` : ""}
     ${info.help || lines.length ? `<div class="itip-help">${esc([...lines, info.help || ""].filter(Boolean).join("\n"))}</div>` : ""}
     ${g && (g.level || g.jobs) ? `<div class="itip-jobs">Lv.${g.level} ${esc(g.jobs)}</div>` : ""}
-    ${usesHtml(info.uses)}
+    ${usesHtml(info.uses, pinned ? Infinity : USE_MAX)}
     <div class="itip-more muted small">${[info.type ? esc(info.type) : "", info.stack > 1 ? L(`stacks to ${info.stack}`, `スタック ${info.stack}`) : ""].filter(Boolean).join("  ·  ")}
-      ${where.length ? `<br>${where.join("<br>")}` : ""}</div>`;
+      ${where.length ? `<br>${where.join("<br>")}` : ""}
+      <div class="itip-hint">${pinned ? L("Names open their wiki page in your browser.", "名前をクリックすると、ブラウザで Wiki のページが開きます。")
+        : L("Click the item to keep this open and use its links.", "アイテムをクリックすると、この説明が残り、リンクを開けます。")}</div></div>`;
 }
 // Bound once on the panel (it outlives redraws): a redraw only hides the window, and the next move over a row shows it.
+// A click on an item keeps its window open (S.pinTip) until ×, Esc, a click elsewhere, or a click on the item again;
+// while it is kept, pointing at other items leaves it alone and its links can be clicked.
 function bindItemTips(p) {
   const tip = itemTip();
-  tip.classList.add("hidden");
+  if (!S.tipPinned) tip.classList.add("hidden");
   if (p.dataset.tips) return;
   p.dataset.tips = "1";
   p.addEventListener("error", (e) => { if (e.target.tagName === "IMG") e.target.classList.add("gone"); }, true);
@@ -1107,38 +1127,68 @@ function bindItemTips(p) {
     if (y + h > innerHeight - 8) y = Math.max(8, innerHeight - h - 8);
     tip.style.left = `${Math.max(8, x)}px`; tip.style.top = `${y}px`;
   };
-  p.addEventListener("mouseover", async (e) => {
-    const row = e.target.closest("[data-iid]");
-    if (row === shown) return;
-    shown = row;
-    if (!row) { tip.classList.add("hidden"); return; }
-    try {
-      const info = await itemInfo(row.dataset.iid);
-      if (shown !== row || !row.isConnected) return;
-      tip.innerHTML = tipHtml(info, row);
-      tip.classList.remove("hidden");
-      place(at);
-    } catch { /* no window for this one */ }
-  });
-  // moving through the Bags tab with the keyboard: the window of the item the keyboard is on, beside it
-  S.tipFor = async (row) => {
+  const show = async (row, spot, pinned = false) => {
     shown = row;
     try {
       const info = await itemInfo(row.dataset.iid);
       if (shown !== row || !row.isConnected) return;
-      tip.innerHTML = tipHtml(info, row);
+      tip.innerHTML = tipHtml(info, row, pinned);
+      tip.classList.toggle("pinned", pinned);
       tip.classList.remove("hidden");
-      const b = row.getBoundingClientRect();
-      place({ clientX: b.right - 8, clientY: b.top + 4 });
+      place(spot);
     } catch { /* no window for this one */ }
   };
+  p.addEventListener("mouseover", (e) => {
+    if (S.tipPinned) return;
+    const row = e.target.closest("[data-iid]");
+    if (row === shown) return;
+    if (!row) { shown = null; tip.classList.add("hidden"); return; }
+    show(row, at);
+  });
+  const beside = (row) => { const b = row.getBoundingClientRect(); return { clientX: b.right - 8, clientY: b.top + 4 }; };
+  // moving through the Bags tab with the keyboard: the window of the item the keyboard is on, beside it
+  S.tipFor = (row) => { S.unpinTip(); show(row, beside(row)); };
+  S.pinTip = (row, e) => {
+    const again = S.tipPinned && S.tipPinned === (row.dataset.k || `i${row.dataset.iid}`);
+    S.unpinTip();
+    if (again) return;
+    S.tipPinned = row.dataset.k || `i${row.dataset.iid}`;
+    show(row, e && e.clientX ? { clientX: e.clientX, clientY: e.clientY } : beside(row), true);
+  };
+  p.addEventListener("click", (e) => {            // (the Bags tab's tiles call S.pinTip themselves: a click there may pick)
+    const row = e.target.closest("[data-iid]:not(.tile)");
+    if (row && !e.target.closest("button, input, a, select")) S.pinTip(row, e);
+  });
   p.addEventListener("focusin", (e) => {
     const row = e.target.closest?.(".tile[data-iid]");
     if (row && row.matches(":focus-visible")) S.tipFor(row);
   });
-  p.addEventListener("focusout", (e) => { if (!e.relatedTarget?.closest?.(".tile")) { shown = null; tip.classList.add("hidden"); } });
-  p.addEventListener("mousemove", (e) => { at = { clientX: e.clientX, clientY: e.clientY }; if (shown && !tip.classList.contains("hidden")) place(e); });
-  p.addEventListener("mouseleave", () => { shown = null; tip.classList.add("hidden"); });
+  p.addEventListener("focusout", (e) => {
+    if (!S.tipPinned && !e.relatedTarget?.closest?.(".tile")) { shown = null; tip.classList.add("hidden"); }
+  });
+  p.addEventListener("mousemove", (e) => {
+    at = { clientX: e.clientX, clientY: e.clientY };
+    if (shown && !S.tipPinned && !tip.classList.contains("hidden")) place(e);
+  });
+  p.addEventListener("mouseleave", () => { if (!S.tipPinned) { shown = null; tip.classList.add("hidden"); } });
+  if (!S.unpinTip) {                               // once for the page: closing a kept window
+    S.unpinTip = () => {
+      if (!S.tipPinned) return;
+      S.tipPinned = null;
+      shown = null;
+      tip.classList.remove("pinned");
+      tip.classList.add("hidden");
+    };
+    tip.addEventListener("click", (e) => { if (e.target.closest("[data-tipclose]")) S.unpinTip(); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && S.tipPinned) { e.stopPropagation(); e.preventDefault(); S.unpinTip(); }
+    }, true);
+    document.addEventListener("mousedown", (e) => {   // a press outside the window and its item closes it
+      if (!S.tipPinned || tip.contains(e.target)) return;
+      const row = e.target.closest?.("[data-iid]");
+      if (!row || (row.dataset.k || `i${row.dataset.iid}`) !== S.tipPinned) S.unpinTip();
+    }, true);
+  }
 }
 
 // a card of on/off things (warps, attachments...): one request per item, or one "all" request

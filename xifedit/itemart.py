@@ -145,6 +145,13 @@ class ItemArt:
             self._icons[item_id] = png(*pic) if pic else None
         return self._icons[item_id]
 
+    def en_name(self, item_id):
+        """The item's English name as the game writes it ("Beastmen's Seal"; the world's own name drops the
+        apostrophe), or None without a client."""
+        rec = self._record(item_id, "en")
+        texts = item_strings(rec[:ICON_AT]) if rec else []
+        return texts[0].strip() or None if texts else None
+
     def help(self, item_id, lang):
         """The item's help text in "en" or "ja", or None."""
         key = (int(item_id), lang)

@@ -12,6 +12,9 @@ It also comes as a window **inside the game**: an Ashita add-on that edits your 
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
 
+**New in 2.8.0**
+- **Click an item to keep its window open.** The item window stays where it is (pointing at other items leaves it alone), shows every use, and its names are links: the item, the NMs, quests, missions, battlefields and NPCs open their wiki page in your browser (BG Wiki; on the Japanese page, Japanese names go to FF11用語辞典). ×, Esc or a click elsewhere closes it; clicking the item again does too. On the Bags tab a plain click no longer picks: tick the item's box, Ctrl+click it, Shift+click, drag a box or use Space to pick.
+
 **New in 2.7.0**
 - **What each item is for.** The item window (point at an item on the Bags tab or in the item browser) has a **Used for** list, read from your world's own scripts and database: the ??? it is traded to for an NM and which NM appears ("Pops Deviator at ??? (Promyvion-Vahzl)"), the battlefields it opens (orbs, chips), the quests and missions that take it, the crafts it goes into (each craft's level range, how many recipes and a few of what it makes), what desynthesis gives, crystals, the guild that takes it for guild points (from which rank, how many points), and other NPCs that take it in a trade (seals at Shami, a pickaxe at mining points, thief's tools at chests). Only real trades count: an item a script merely gives as a reward isn't listed. NM and NPC names are in English on the Japanese page.
 

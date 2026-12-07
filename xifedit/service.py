@@ -240,7 +240,8 @@ class Service:
         info = {"id": item_id, "name": shown, "en": en if shown != en else None, "help": help_text,
                 "rare": bool(flags & R.ITEM_FLAG_RARE), "ex": bool(flags & R.ITEM_FLAG_EX),
                 "stack": max(1, int(stack or 1)), "type": item_type(it["cat"])[1] if it else None,
-                "icon": self.art.available(), "gear": None, "uses": self.item_uses(item_id) + crafts}
+                "icon": self.art.available(), "gear": None, "uses": self.item_uses(item_id) + crafts,
+                "wiki": self.art.en_name(item_id) or en}       # (the English name its wiki pages go by)
         if slots:
             era_jobs = [j for j in range(1, len(R.JOBS) + 1) if self.rules.job_in_era(j)]
             held = [j for j in era_jobs if jobs & (1 << (j - 1))]
@@ -287,14 +288,17 @@ class Service:
                 if log is not None:
                     if not self.rules.quest_log_in_era(log):
                         continue
-                    out.append({"k": "quest", "name": self.rules.quest_name(log, qid), "area": R.quest_log_name(log)})
+                    en = next((R.pretty(n) for i, n, _impl in getattr(self.rules, "quests", {}).get(log, []) if i == qid), name)
+                    out.append({"k": "quest", "name": self.rules.quest_name(log, qid), "area": R.quest_log_name(log),
+                                "en": en})
                 else:
                     out.append({"k": "quest", "name": name, "area": R.pretty(re.sub(r"([a-z])([A-Z])", r"\1 \2", folder))})
             elif kind == "mission":
                 _k, log, mid, name, label = u
                 row = next((m for m in self.rules.missions.get(log, []) if m["id"] == mid), None) if log is not None else None
                 if row:
-                    out.append({"k": "mission", "name": self.rules.mission_name(log, row), "area": self.rules.mission_log_name(log)})
+                    out.append({"k": "mission", "name": self.rules.mission_name(log, row), "area": self.rules.mission_log_name(log),
+                                "en": row["name"]})
                 else:
                     out.append({"k": "mission", "name": name, "area": label})
             elif kind == "trade":
