@@ -1018,6 +1018,56 @@ async function itemInfo(id) {
   if (!itemInfoCache[key]) itemInfoCache[key] = api(`/api/item?id=${id}`).catch((e) => { delete itemInfoCache[key]; throw e; });
   return itemInfoCache[key];
 }
+// What the item is for (service.item_uses + _craft_uses): one line per use, the same NPC in many areas on one line,
+// at most `max` lines and then "+N more".
+const USE_MAX = 8;
+function usesLines(uses) {
+  const lines = [], trades = new Map();
+  const k = (en, ja) => `<span class="iuse-k">${L(en, ja)}</span>`;
+  const range = (lv) => (lv[0] === lv[1] ? `Lv${lv[0]}` : `Lv${lv[0]}–${lv[1]}`);
+  const paren = (a) => L(` (${esc(a)})`, `（${esc(a)}）`);
+  for (const u of uses || []) {
+    if (u.k === "trade") {
+      if (!trades.has(u.name)) trades.set(u.name, []);
+      if (!trades.get(u.name).includes(u.area)) trades.get(u.name).push(u.area);
+      continue;
+    }
+    if (u.k === "pop") {
+      lines.push(L(`${k("Pops", "NM")} <b class="iuse-nm">${esc(u.name)}</b> at ${esc(u.npc)} (${esc(u.area)})`,
+        `${k("NM", "NM")} ${esc(u.area)}の${esc(u.npc)}にトレード → <b class="iuse-nm">${esc(u.name)}</b>`));
+    } else if (u.k === "battle") {
+      lines.push(`${k("Opens", "入場")} ${esc(u.name)}${paren(u.area)}`);
+    } else if (u.k === "quest") {
+      lines.push(`${k("Quest", "クエスト")} ${esc(u.name)}${paren(u.area)}`);
+    } else if (u.k === "mission") {
+      lines.push(`${k("Mission", "ミッション")} ${esc(u.name)}${paren(u.area)}`);
+    } else if (u.k === "guild") {
+      lines.push(L(`${k("Guild", "ギルド")} ${esc(u.name)} guild takes it for points (${esc(u.rank)}+, ${u.points} each)`,
+        `${k("ギルド", "ギルド")} ${esc(u.name)}ギルドのポイント対象（${esc(u.rank)}以上・1個 ${u.points}pt）`));
+    } else if (u.k === "synth" || u.k === "desynth") {
+      const eg = u.eg.map(esc).join(", ") + (u.more ? L(` +${u.more} more`, ` ほか${u.more}`) : "");
+      lines.push(u.k === "synth"
+        ? L(`${k("Craft", "合成")} ${esc(u.name)} ${range(u.lv)}, ${u.n} recipe${u.n > 1 ? "s" : ""}: ${eg}`,
+          `${k("合成", "合成")} ${esc(u.name)} ${range(u.lv)}・${u.n}レシピ: ${eg}`)
+        : L(`${k("Desynth", "分解")} ${esc(u.name)} ${range(u.lv)} → ${eg}`, `${k("分解", "分解")} ${esc(u.name)} ${range(u.lv)} → ${eg}`));
+    } else if (u.k === "crystal") {
+      lines.push(L(`${k("Craft", "合成")} the crystal of ${u.n} recipes`, `${k("合成", "合成")} ${u.n}レシピのクリスタル`));
+    }
+  }
+  for (const [npc, areas] of trades) {
+    const where = areas.length > 2 ? L(`in ${areas.length} areas`, `${areas.length}エリア`) : areas.map(esc).join(", ");
+    lines.push(L(`${k("Trade", "トレード")} to ${esc(npc)} (${where})`, `${k("トレード", "トレード")} ${esc(npc)}（${where}）`));
+  }
+  return lines;
+}
+function usesHtml(uses) {
+  const lines = usesLines(uses);
+  if (!lines.length) return "";
+  const shown = lines.slice(0, USE_MAX);
+  return `<div class="itip-uses"><div class="itip-uses-h">${L("Used for", "用途")}</div>
+    ${shown.map((t) => `<div class="iuse">${t}</div>`).join("")}
+    ${lines.length > shown.length ? `<div class="iuse muted">${L(`+${lines.length - shown.length} more`, `ほか${lines.length - shown.length}件`)}</div>` : ""}</div>`;
+}
 function tipHtml(info, row) {
   const g = info.gear;
   const head = g ? [g.slots.length ? `[${g.slots.join("/")}]` : "", g.skill ? `(${g.skill})` : "", g.races || ""].filter(Boolean).join(" ") : "";
@@ -1038,6 +1088,7 @@ function tipHtml(info, row) {
     ${head ? `<div class="itip-slot">${esc(head)}</div>` : ""}
     ${info.help || lines.length ? `<div class="itip-help">${esc([...lines, info.help || ""].filter(Boolean).join("\n"))}</div>` : ""}
     ${g && (g.level || g.jobs) ? `<div class="itip-jobs">Lv.${g.level} ${esc(g.jobs)}</div>` : ""}
+    ${usesHtml(info.uses)}
     <div class="itip-more muted small">${[info.type ? esc(info.type) : "", info.stack > 1 ? L(`stacks to ${info.stack}`, `スタック ${info.stack}`) : ""].filter(Boolean).join("  ·  ")}
       ${where.length ? `<br>${where.join("<br>")}` : ""}</div>`;
 }

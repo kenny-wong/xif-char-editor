@@ -1,11 +1,13 @@
 """What the web page asks for: lists, a character's state, previews and writes."""
 import ctypes
 import os
+import re
 import struct
 import threading
 import time
 
-from . import __version__, appsettings, clientnames, i18n, ingame, itemart, itemtimes, live, restarts
+from . import __version__, appsettings, clientnames, i18n, ingame, itemart, itemtimes, itemuses, live, restarts
+from . import gamedata as G
 from . import rules as R
 from .character import (Catalog, Character, Editor, EditError, EQUIP_SLOTS_JA, face_label, item_type, jobs_text,
                         locker_text, mission_steps, vana_now, write)
@@ -16,6 +18,9 @@ GEAR_SLOTS = ((0x0001, "Main", "メイン"), (0x0002, "Sub", "サブ"), (0x0004,
               (0x0010, "Head", "頭"), (0x0020, "Body", "胴"), (0x0040, "Hands", "両手"), (0x0080, "Legs", "両脚"),
               (0x0100, "Feet", "両足"), (0x0200, "Neck", "首"), (0x0400, "Waist", "腰"), (0x1800, "Ear", "耳"),
               (0x6000, "Ring", "指"), (0x8000, "Back", "背"))
+CRAFT_COLUMNS = (("Wood", 49), ("Smith", 50), ("Gold", 51), ("Cloth", 52), ("Leather", 53), ("Bone", 54),
+                 ("Alchemy", 55), ("Cook", 56))     # synth_recipes' craft levels and the craft (rules.CRAFTS) of each
+INGREDIENTS = ", ".join(f"r.Ingredient{n}" for n in range(1, 9))
 RACE_BITS = 0x01FE                         # bit n = race n (rules.RACES): every race
 TRACK_EVERY = 60                           # seconds between looks at the players' bags (itemtimes)
 
@@ -41,6 +46,7 @@ class Service:
         i18n.set_lang(lang or appsettings.get("lang") or system_lang())
         self.live = live.Live(cfg.get("server_dir") or os.path.join(kit, "server"))   # changes in the running world
         self.art = itemart.ItemArt(cfg.get("ffxi_client_dir") or "")      # item icons and help texts, from the client
+        self.uses = itemuses.ItemUses(self.rules.server_dir, self.rules)  # what each item is for (its scripts)
         self.times = itemtimes.ItemTimes(itemtimes.path_for(kit))         # when items came into the bags
         self._tracking = None
         self.restart_hook = None              # set by server.main: starts the editor again on its files on disk
@@ -49,6 +55,7 @@ class Service:
     def start_tracking(self, every=TRACK_EVERY):
         if self._tracking is not None:
             return
+        self.uses.warm()                      # (the item windows' "Used for", read from the scripts in the background)
         stop = self._tracking = threading.Event()
 
         def loop():
@@ -217,6 +224,7 @@ class Service:
                         "LEFT JOIN item_weapon w ON w.itemId = b.itemid WHERE b.itemid = ?", (item_id,))
             row = cur.fetchone()
             browser = self.catalog_data(conn).browser(conn)
+            crafts = self._craft_uses(cur, item_id) if row is not None else []
             conn.rollback()
         finally:
             conn.close()
@@ -232,7 +240,7 @@ class Service:
         info = {"id": item_id, "name": shown, "en": en if shown != en else None, "help": help_text,
                 "rare": bool(flags & R.ITEM_FLAG_RARE), "ex": bool(flags & R.ITEM_FLAG_EX),
                 "stack": max(1, int(stack or 1)), "type": item_type(it["cat"])[1] if it else None,
-                "icon": self.art.available(), "gear": None}
+                "icon": self.art.available(), "gear": None, "uses": self.item_uses(item_id) + crafts}
         if slots:
             era_jobs = [j for j in range(1, len(R.JOBS) + 1) if self.rules.job_in_era(j)]
             held = [j for j in era_jobs if jobs & (1 << (j - 1))]
@@ -247,6 +255,99 @@ class Service:
                 "dmg": int(dmg) if dmg and not help_text else None, "delay": int(delay) if delay and not help_text else None,
             }
         return info
+
+    def item_uses(self, item_id):
+        """What the world's scripts use an item for, named in the editor's language: [{"k": pop / battle / quest /
+        mission / trade, "name", "area", and for a pop "npc"}] (itemuses.py)."""
+        zone_ids = self._zone_names()
+        L = i18n.L
+
+        def area(z):
+            if isinstance(z, int):
+                return i18n.name("zones", z, zone_ids.get(z, str(z)))
+            return G.pretty_zone(str(z).replace("-", "_"))
+
+        def npc(file_name):
+            if re.match(r"qm(\d|_|$)", file_name, re.I) or file_name.startswith("???"):
+                return "???"
+            if file_name.startswith("_"):
+                return L("a door", "扉")
+            name = file_name.replace("_", " ").strip()
+            return name[:1].upper() + name[1:]
+
+        out = []
+        for u in self.uses.of(item_id):
+            kind = u[0]
+            if kind == "pop":
+                out.append({"k": "pop", "name": u[1], "area": area(u[2]), "npc": npc(u[3])})
+            elif kind == "battle":
+                out.append({"k": "battle", "name": u[1], "area": area(u[2])})
+            elif kind == "quest":
+                _k, log, qid, name, folder = u
+                if log is not None:
+                    if not self.rules.quest_log_in_era(log):
+                        continue
+                    out.append({"k": "quest", "name": self.rules.quest_name(log, qid), "area": R.quest_log_name(log)})
+                else:
+                    out.append({"k": "quest", "name": name, "area": R.pretty(re.sub(r"([a-z])([A-Z])", r"\1 \2", folder))})
+            elif kind == "mission":
+                _k, log, mid, name, label = u
+                row = next((m for m in self.rules.missions.get(log, []) if m["id"] == mid), None) if log is not None else None
+                if row:
+                    out.append({"k": "mission", "name": self.rules.mission_name(log, row), "area": self.rules.mission_log_name(log)})
+                else:
+                    out.append({"k": "mission", "name": name, "area": label})
+            elif kind == "trade":
+                out.append({"k": "trade", "name": npc(u[1]), "area": area(u[2])})
+        return out
+
+    def _zone_names(self):
+        """{zone id: English name} (Promyvion-Vahzl), read once."""
+        if getattr(self, "_zones", None) is None:
+            self._zones = {v: G.pretty_zone(k) for k, v in G.zones(os.path.join(self.rules.server_dir, "scripts")).items()}
+        return self._zones
+
+    def _craft_uses(self, cur, item_id):
+        """The crafts an item is for, from the world's database: [{"k": "synth", "name" (craft), "n" (recipes), "lv"
+        [lowest, highest], "eg" [a few of what it makes]}, {"k": "crystal", "n"}, {"k": "desynth", "name", "lv", "eg"},
+        {"k": "guild", "name", "rank", "points"}]. Recipes outside the world's expansions are left out."""
+        cols = ", ".join(f"r.{c}" for c, _s in CRAFT_COLUMNS)
+        cur.execute(f"SELECT r.Desynth, {cols}, r.Crystal, r.Ingredient1, r.Result, b.name, r.content_tag "
+                    f"FROM synth_recipes r JOIN item_basic b ON b.itemid = r.Result "
+                    f"WHERE ? IN (r.Crystal, {INGREDIENTS})", (item_id,))
+        synth, desynth, crystal = {}, {}, 0
+        for row in cur.fetchall():
+            desyn, levels, crys, first, result, rname, tag = row[0], row[1:9], row[9], row[10], row[11], row[12], row[13]
+            if not self.rules.spell_in_era(tag):
+                continue
+            if int(crys) == item_id and not desyn:
+                crystal += 1
+                continue
+            if desyn and int(first) != item_id:
+                continue
+            best = max(range(len(levels)), key=lambda k: int(levels[k] or 0))
+            sid, lv = CRAFT_COLUMNS[best][1], int(levels[best] or 0)
+            g = (desynth if desyn else synth).setdefault(sid, {"n": 0, "lv": [lv, lv], "eg": {}})
+            g["n"] += 1
+            g["lv"] = [min(g["lv"][0], lv), max(g["lv"][1], lv)]
+            g["eg"].setdefault(int(result), (lv, R.item_name(int(result), R.pretty(rname))))
+        out = []
+        for kind, groups in (("synth", synth), ("desynth", desynth)):
+            for sid, g in sorted(groups.items(), key=lambda kv: (-kv[1]["n"], kv[0])):
+                eg = [n for _lv, n in sorted(g["eg"].values())][:3]
+                out.append({"k": kind, "name": R.craft_name(sid), "n": g["n"], "lv": g["lv"], "eg": eg,
+                            "more": max(0, len(g["eg"]) - len(eg))})
+        if crystal:
+            out.append({"k": "crystal", "n": crystal})
+        try:
+            cur.execute("SELECT guildid, MIN(`rank`), MAX(points) FROM guild_item_points WHERE itemid = ? GROUP BY guildid",
+                        (item_id,))
+            for gid, rank, points in cur.fetchall():
+                out.append({"k": "guild", "name": R.craft_name(48 + int(gid)), "rank": R.craft_rank_label(int(rank)),
+                            "points": int(points)})
+        except Exception:          # (a world without the guild point table: no guild line)
+            pass
+        return out
 
     def _races(self, item_id):
         """The races that can wear a piece of gear, from the client's record (the world's database doesn't keep it):

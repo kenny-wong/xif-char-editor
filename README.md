@@ -12,6 +12,9 @@ It also comes as a window **inside the game**: an Ashita add-on that edits your 
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
 
+**New in 2.7.0**
+- **What each item is for.** The item window (point at an item on the Bags tab or in the item browser) has a **Used for** list, read from your world's own scripts and database: the ??? it is traded to for an NM and which NM appears ("Pops Deviator at ??? (Promyvion-Vahzl)"), the battlefields it opens (orbs, chips), the quests and missions that take it, the crafts it goes into (each craft's level range, how many recipes and a few of what it makes), what desynthesis gives, crystals, the guild that takes it for guild points (from which rank, how many points), and other NPCs that take it in a trade (seals at Shami, a pickaxe at mining points, thief's tools at chests). Only real trades count: an item a script merely gives as a reward isn't listed. NM and NPC names are in English on the Japanese page.
+
 **New in 2.6.0**
 - **Picking on the Bags tab:** drag a box over items to pick them (start on a picked item to unpick); a box on each group's header picks the whole group; the keyboard moves through the bag (Up/Down down the list, Left/Right across the columns), Space picks, Shift+arrow picks on the way, Ctrl+A picks the bag, Esc clears, Delete removes the picked items. The item window follows the keyboard too.
 - The remove buttons are bigger and right above the items: a row with **All**, the count, **Remove N picked** and **Clear**; each item's own remove button is bigger.

@@ -181,6 +181,11 @@ html:lang(ja) .face.current span::after { content: " 現在"; }
 #itip .itip-help { margin-top: 4px; white-space: pre-line; color: #f2f2e6; }
 #itip .itip-jobs { margin-top: 4px; color: #c9d3ff; }
 #itip .itip-more { margin-top: 8px; padding-top: 6px; border-top: 1px solid #3a4566; }
+#itip .itip-uses { margin-top: 8px; padding-top: 6px; border-top: 1px solid #3a4566; }
+#itip .itip-uses-h { color: #f0d488; font-weight: 600; margin-bottom: 2px; }
+#itip .iuse { color: #e6e9f5; padding-left: 1em; text-indent: -1em; }
+#itip .iuse-k { color: #9fb0e0; font-weight: 600; margin-right: .3em; }
+#itip .iuse-nm { color: #ffb4a0; }
 .bagtabs .grow { flex: 1; }
 main.wide { grid-template-columns: 150px minmax(0, 1fr); }
 main.wide aside { display: none; }
