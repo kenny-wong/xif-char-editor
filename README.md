@@ -12,6 +12,9 @@ It also comes as a window **inside the game**: an Ashita add-on that edits your 
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
 
+**New in 2.9.0**
+- **Move items between bags by dragging.** The Bags tab shows two bags side by side (the Inventory and the Mog Safe at first; the right one has its own bag menu, a tab click changes the left one). Drag an item onto the other bag, or onto any bag's tab at the top, and it moves to that bag's first free slot, as in the game's own menu. Drag one of several picked items and they all go. **Move picked to…** does the same from the keyboard. Equipped items stay put. With the world stopped the move is written at once (no Apply, no backup: nothing is taken away, and dragging it back undoes it). While you play it happens in the game at once, from anywhere, the Mog Safe and Locker too: this needs the in-game editor's server half 2.9.0 (**Restart map server** on the bar at the top) and a map server that offers `XifoMoveItem` to Lua; without it, STOP the world and move items then. **Two bags side by side** turns the second bag off. Dragging a box over items still picks them.
+
 **New in 2.8.0**
 - **Click an item to keep its window open.** The item window stays where it is (pointing at other items leaves it alone), shows every use, and its names are links: the item, the NMs, quests, missions, battlefields and NPCs open their wiki page in your browser (BG Wiki; on the Japanese page, Japanese names go to FF11用語辞典). ×, Esc or a click elsewhere closes it; clicking the item again does too. On the Bags tab a plain click no longer picks: tick the item's box, Ctrl+click it, Shift+click, drag a box or use Space to pick.
 
@@ -103,7 +106,7 @@ The in-game add-on speaks Japanese too: see [its README](ingame/README.md#japane
 | Missions | How far the nation's story, Rise of the Zilart and Treasures of Aht Urhgan are done, with the nation rank and titles they give. |
 | Merits | Merit upgrades and unspent merit points. |
 | Items & Points | Give items to any bag from an item browser: the auction house's categories (gear it doesn't sell is filed by its weapon skill or slot), search by name, filters for job, level, Rare, Ex and what can be given, sorted by name or level. Set gil. The delivery box: see what waits there, take things out, or send items and gil by mail. Conquest points, Imperial Standing, assault points, Zeni and guild points. |
-| Bags | One bag at a time, every item on one screen, with its game icon and item window; sorted by bag order, name, time got, type, level or quantity. Remove items one by one or several at once: queued while the world is stopped, at once in the game while you play. |
+| Bags | Two bags side by side (or one), every item on one screen, with its game icon and item window; sorted by bag order, name, time got, type, level or quantity. Drag items between bags to move them, at once. Remove items one by one or several at once: queued while the world is stopped, at once in the game while you play. |
 | Fame | San d'Oria, Bastok, Windurst and Norg fame levels. |
 | Quests | Any quest of the world's era: not started, in progress or complete. |
 | Key Items, Titles | Give or take key items, sorted into categories (maps, claim slips, each mission and quest line…). Earn titles and choose the one shown. |
@@ -265,7 +268,7 @@ The in-game editor's tests need no database: they run its Lua files in LuaJIT th
 - `xifedit\service.py`, `xifedit\server.py`, `xifedit\static\`: the page and its JSON API. Requests that change things need the page's own token.
 - `xifedit\i18n.py`: the two languages. Every text is written in both, `L(en, ja)`, where it is used. The Japanese game names come from `xifedit\clientnames.py`, which reads the client's string tables (`d_msg`) and item files.
 - `xifedit\restarts.py`: the Restart editor / Restart map server bar (asks the launcher through its `logs` folder).
-- `xifedit\live.py`: removals while the world runs, handed to the in-game editor's server half through files in the server's `log` folder.
+- `xifedit\live.py`: removals and moves while the world runs, handed to the in-game editor's server half through files in the server's `log` folder.
 - `xifedit\itemart.py`: item icons and the item window's text, read from the client's item files.
 - `xifedit\itemtimes.py`: when items came into the bags, noted while the editor runs (`%LOCALAPPDATA%\XIForeverCharEditor\item-times-<world>.json`).
 - `xifedit\ingame.py`: the In-game add-on tab's installer (copies the two files, adds or takes out the startup line).

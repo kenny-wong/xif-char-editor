@@ -123,6 +123,7 @@ def make_handler(service, token, port, updater=None):
                 "/api/apply": lambda: service.apply(int(body["charid"]), body.get("requests") or [], body.get("options")),
                 "/api/restore": lambda: service.restore(int(body["charid"]), str(body["file"])),
                 "/api/live-remove": lambda: service.live_remove(int(body["charid"]), body.get("items") or []),
+                "/api/move": lambda: service.move_items(int(body["charid"]), body.get("items") or [], body.get("to")),
                 "/api/restart-world": lambda: service.restart_world(),
                 "/api/restart-editor": lambda: service.restart_editor(),
                 "/api/start-db": lambda: service.start_db(),

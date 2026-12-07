@@ -272,6 +272,36 @@ def _is_currency(item):
     return item["id"] == R.GIL_ITEM or item["type"] == R.ITEM_TYPE_CURRENCY
 
 
+def move_item(c, container, slot, itemid, to):
+    """Moves the whole stack in a bag slot to the first free slot of another bag (the Bags tab, by dragging), as the
+    game's own item menu does: the same row, given a new place. Changes c.items and returns the new slot; raises
+    EditError when the game wouldn't allow it. The caller writes it with move_sql()."""
+    container, slot, itemid, to = int(container), int(slot), int(itemid), int(to)
+    if container not in R.CONTAINERS or to not in R.CONTAINERS or container == to:
+        raise EditError(i18n.L("Pick another bag to move it to.", "移動先にほかの収納を選んでください。"))
+    if c.bag_sizes.get(to, 0) <= 0:
+        raise EditError(i18n.L(f"{c.name} has no {R.container_name(to)} (it isn't open for this character).",
+                               f"{c.name}は{R.container_name(to)}を使えません（このキャラクターではまだ開放されていません）。"))
+    row = c.items.get((container, slot))
+    if row is None or row["item"] != itemid or (container == 0 and slot == 0):
+        raise EditError(i18n.L("That item is no longer in that slot (it moved). Refresh and try again.",
+                               "そのアイテムはもうその場所にありません（移動しています）。表示を更新してから、もう一度試してください。"))
+    if (container, slot) in c.equip.values():
+        raise EditError(i18n.L("It is equipped: take it off first.", "装備中です：先に外してください。"))
+    used = {s for (loc, s) in c.items if loc == to} | ({0} if to == 0 else set())
+    free = next((s for s in range(1, c.bag_sizes[to] + 1) if s not in used), None)
+    if free is None:
+        raise EditError(i18n.L(f"The {R.container_name(to)} is full.", f"{R.container_name(to)}がいっぱいです。"))
+    c.items[(to, free)] = c.items.pop((container, slot))
+    return free
+
+
+def move_sql(charid, container, slot, to, new_slot):
+    """The statement that writes move_item's move: the row keeps everything else (its signature, its extra data)."""
+    return ("UPDATE char_inventory SET location = ?, slot = ? WHERE charid = ? AND location = ? AND slot = ?",
+            (int(to), int(new_slot), int(charid), int(container), int(slot)))
+
+
 # ----------------------------------------------------------------- the character
 JOB_COLS = R.JOB_COLUMNS
 SENDER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 '-]{0,14}$")

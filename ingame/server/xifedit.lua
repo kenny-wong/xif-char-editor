@@ -20,7 +20,7 @@ require('modules/module_utils')
 
 local m = {} -- (a plain table: this file overrides nothing)
 
-local VERSION = '2.8.0'
+local VERSION = '2.9.0'
 local PREFIX = 'xifedit:'
 local COOP_CONFIG = 'modules/custom/lua/coop_config.lua'     -- written by the launcher at every PLAY
 
@@ -976,6 +976,79 @@ function edits.remove(player, bag, slot, id)
 
     return L(string.format('%d x %s removed from the %s.', qty, name, BAGS[bag].name),
         string.format('%s×%dを%sから削除しました。', jaName, qty, BAGS[bag].ja))
+end
+
+
+-- "move <bag> <slot> <id> <to bag>": the whole stack in that slot to the first free slot of another bag (2.9.0, the
+-- desktop app's Bags tab, by dragging). The server's Lua can't move an item between bags itself: this needs a map
+-- server that offers XifoMoveItem to Lua, which moves it as the game's own item menu does, from any zone (the Mog
+-- Safe and Locker too: a single-player world).
+local MOVE_WHY = {
+    closed = { 'That bag is not open for this character.', 'その収納はこのキャラクターではまだ使えません。' },
+    gone = { 'That item is no longer in that slot (it moved). Refresh and try again.',
+        'そのアイテムはもうその場所にありません（移動しています）。表示を更新してから、もう一度試してください。' },
+    worn = { 'It is equipped: take it off first.', '装備中です：先に外してください。' },
+    busy = { 'It is in use (a trade, the bazaar): try again in a moment.',
+        '使用中です（トレード、バザー）。少ししてからもう一度試してください。' },
+    gear = { 'A wardrobe holds only equipment.', 'モグワードローブには装備品しか入れられません。' },
+    offline = { 'The character is not logged in.', 'キャラクターはログインしていません。' },
+}
+
+function edits.move(player, bag, slot, id, to)
+    bag, slot, id, to = tonumber(bag), tonumber(slot), tonumber(id), tonumber(to)
+    if bag == nil or BAGS[bag] == nil or slot == nil or id == nil then
+        return nil, L('Pick an item in one of your bags.', 'かばん類にあるアイテムを選んでください。')
+    end
+
+    if to == nil or BAGS[to] == nil or to == bag then
+        return nil, L('Pick another bag to move it to.', '移動先にほかの収納を選んでください。')
+    end
+
+    if type(XifoMoveItem) ~= 'function' then
+        return nil, L("This map server can't move items between bags while you play (it needs XifoMoveItem). " ..
+            'STOP the world and move them in the desktop app.',
+            'このマップサーバーでは、プレイ中に収納のあいだでアイテムを移動できません（XifoMoveItem が必要です）。' ..
+            'ワールドを STOP してから、デスクトップアプリで移動してください。')
+    end
+
+    local okGet, found = pcall(function() return player:getStorageItem(bag, slot, IN_BAG) end)
+    local item = okGet and found or nil
+    local okId, itemId = pcall(function() return item and item:getID() end)
+    if not okId or itemId ~= id then
+        return nil, L(MOVE_WHY.gone[1], MOVE_WHY.gone[2])
+    end
+
+    local items = loadItems()
+    local name = items and items[id] and items[id].name or ('item ' .. id)
+    local jaName = q(tok('it', id, name))
+    local full = L(string.format('The %s is full.', BAGS[to].name), string.format('%sがいっぱいです。', BAGS[to].ja))
+    local free = bagFree(player, to)
+    if free ~= nil and free <= 0 then
+        return nil, full
+    end
+
+    local qty = item:getQuantity()
+    local okMove, result = pcall(XifoMoveItem, player:getID(), bag, slot, id, to)
+    if not okMove or type(result) ~= 'table' then
+        print('[xifedit] move: ' .. tostring(result))
+        return nil, L('The server would not move ' .. name .. '.', 'サーバーが' .. jaName .. 'を移動できませんでした。')
+    end
+
+    if not result.ok then
+        if result.why == 'full' then
+            return nil, full
+        end
+
+        local why = MOVE_WHY[result.why]
+        if why == nil then
+            return nil, L('The server would not move ' .. name .. '.', 'サーバーが' .. jaName .. 'を移動できませんでした。')
+        end
+
+        return nil, L(why[1], why[2])
+    end
+
+    return L(string.format('%d x %s moved from the %s to the %s.', qty, name, BAGS[bag].name, BAGS[to].name),
+        string.format('%s×%dを%sから%sへ移動しました。', jaName, qty, BAGS[bag].ja, BAGS[to].ja))
 end
 
 
@@ -3337,12 +3410,13 @@ xi.module.registerCommand('xifedit', command)
 -- write over the edit. For a character who is logged in, it hands the change to this module instead, through files in
 -- the server's log folder (a folder only this PC can write to):
 --   log/xifedit-live-in.txt   the app's requests, one per line: <request id> <charid> <en|ja> remove <bag> <slot> <item>
+--                             or ... move <bag> <slot> <item> <to bag> (2.9.0)
 --   log/xifedit-live-out.txt  the answers, added at the end: <request id>|ok|<text>, |error|<text> or |offline|<text>
 -- At every time server tick (2.4 s) the requests are read, the file is deleted, and each request goes through the same
 -- edit and the same refusals as the add-on's "!xifedit remove". Each tick also writes log/xifedit-live.txt,
 -- "<VERSION> <os.time()>", so the app knows this module is loaded and the world is ticking.
 local LIVE = { input = 'log/xifedit-live-in.txt', output = 'log/xifedit-live-out.txt', alive = 'log/xifedit-live.txt' }
-local LIVE_EDITS = { remove = true }
+local LIVE_EDITS = { remove = true, move = true }
 
 -- open / remove / find: io.open, os.remove and GetPlayerByID (the tests pass their own)
 local function liveTick(open, remove, find)

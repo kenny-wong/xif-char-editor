@@ -7,10 +7,11 @@ import threading
 import time
 
 from . import __version__, appsettings, clientnames, i18n, ingame, itemart, itemtimes, itemuses, live, restarts
+from .update import version_tuple
 from . import gamedata as G
 from . import rules as R
 from .character import (Catalog, Character, Editor, EditError, EQUIP_SLOTS_JA, face_label, item_type, jobs_text,
-                        locker_text, mission_steps, vana_now, write)
+                        locker_text, mission_steps, move_item, move_sql, vana_now, write)
 from .db import BOT_ACCOUNT_BASE, Database, EditorError, map_server_running, write_blockers
 
 # an item window's slot names, as the game writes them: (bits of item_equipment.slot, English, Japanese)
@@ -168,17 +169,17 @@ class Service:
         version = self.live.alive()
         if version is None:
             return {"mode": "noaddon", "why": i18n.L(
-                "The world is running. To remove items while you play, the world needs the in-game editor's server half, "
-                "2.4.0 or later: install or update it on the In-game add-on tab, then STOP and PLAY the world. "
+                "The world is running. To remove or move items while you play, the world needs the in-game editor's server half, "
+                "2.9.0 or later: install or update it on the In-game add-on tab, then STOP and PLAY the world. "
                 "Or STOP the world and apply the changes as usual.",
-                "ワールドが起動中です。プレイ中にアイテムを削除するには、ワールドにゲーム内エディターのサーバー側（2.4.0 以降）が"
+                "ワールドが起動中です。プレイ中にアイテムを削除・移動するには、ワールドにゲーム内エディターのサーバー側（2.9.0 以降）が"
                 "必要です。「ゲーム内アドオン」タブでインストールまたは更新し、ワールドを STOP してから PLAY してください。"
                 "または、ワールドを STOP してから、いつもどおり書き込んでください。")}
         if not online:
             return {"mode": "offline", "why": i18n.L(
-                "The world is running and this character isn't logged in. Log in with it to remove items at once, or STOP "
+                "The world is running and this character isn't logged in. Log in with it to remove or move items at once, or STOP "
                 "the world and apply the changes as usual.",
-                "ワールドが起動中で、このキャラクターはログインしていません。ログインすれば、すぐに削除できます。"
+                "ワールドが起動中で、このキャラクターはログインしていません。ログインすれば、すぐに削除・移動できます。"
                 "または、ワールドを STOP してから、いつもどおり書き込んでください。")}
         return {"mode": "live", "version": version}
 
@@ -206,6 +207,62 @@ class Service:
             {"bag": b, "slot": s, "item": it, "kind": kind,
              "text": late if kind == "timeout" else live.detokenize(text, R.item_name)}
             for (b, s, it), (kind, text) in zip(picked, answers)]}
+
+    def move_items(self, charid, items, to):
+        """Moves items ([{bag, slot, item}]) to another bag at once (the Bags tab, by dragging): with the world stopped,
+        straight into the database; while the character plays, through the world's server half (2.9.0 and the map
+        server's XifoMoveItem). No backup and no question: a move takes nothing away and can be dragged back.
+        Returns {"results": [{bag, slot, item, kind, text}], "live": bool}."""
+        picked = [(int(i["bag"]), int(i["slot"]), int(i["item"])) for i in (items or [])][:400]
+        to = int(to)
+        if not picked:
+            raise EditorError(i18n.L("Pick the items to move.", "移動するアイテムを選んでください。"))
+        with self.lock:
+            conn = self._conn()
+            try:
+                state = self.live_state(conn, charid)
+                if state["mode"] == "stopped":
+                    return {"live": False, "results": self._move_stopped(conn, int(charid), picked, to)}
+                if state["mode"] != "live":
+                    raise EditorError(state.get("why") or "")
+                if version_tuple(state.get("version") or "") < (2, 9, 0):
+                    raise EditorError(i18n.L(
+                        f"The world runs the in-game editor's server half {state.get('version')}, which can't move items: "
+                        "moving needs 2.9.0. Press Restart map server on the bar at the top (between games), or STOP and PLAY.",
+                        f"ワールドのゲーム内エディター（サーバー側）は {state.get('version')} で、アイテムを移動できません"
+                        "（2.9.0 が必要です）。上のバーの「マップサーバーを再起動」を押すか（ゲームの合間に）、STOP してから PLAY してください。"))
+            finally:
+                conn.close()
+            answers = self.live.send(charid, i18n.lang(), [("move", [b, s, it, to]) for b, s, it in picked])
+        late = i18n.L("No answer from the world yet: it may still happen. Look again in a moment.",
+                      "ワールドからまだ返事がありません。このあと反映されるかもしれません。少ししてから確認してください。")
+        return {"live": True, "results": [
+            {"bag": b, "slot": s, "item": it, "kind": kind,
+             "text": late if kind == "timeout" else live.detokenize(text, R.item_name)}
+            for (b, s, it), (kind, text) in zip(picked, answers)]}
+
+    def _move_stopped(self, conn, charid, picked, to):
+        blockers = write_blockers(conn, charid)
+        if blockers:
+            raise EditorError(" ".join(blockers))
+        c = Character.load(conn, charid)
+        cur = conn.cursor()
+        results = []
+        try:
+            for b, s, it in picked:
+                try:
+                    new_slot = move_item(c, b, s, it, to)
+                except EditError as e:
+                    results.append({"bag": b, "slot": s, "item": it, "kind": "error", "text": str(e)})
+                    continue
+                cur.execute(*move_sql(charid, b, s, to, new_slot))
+                results.append({"bag": b, "slot": s, "item": it, "kind": "ok", "to_slot": new_slot,
+                                "text": i18n.L(f"Moved to the {R.container_name(to)}.", f"{R.container_name(to)}へ移動しました。")})
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        return results
 
     # -- items as the game shows them --
     def icon(self, item_id):

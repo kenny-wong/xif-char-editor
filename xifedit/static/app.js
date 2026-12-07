@@ -639,7 +639,7 @@ const queued = (pred) => S.queue.find(pred);
 
 // ---------------------------------------------------------------- bags: icons, sorting, picking several, item windows
 // An item's icon as the game draws it, read from the player's client (none without one).
-const iconImg = (id) => S.state?.item_icons ? `<img class="icon" src="/icons/${id}.png" alt="" loading="lazy" width="32" height="32">` : "";
+const iconImg = (id) => S.state?.item_icons ? `<img class="icon" src="/icons/${id}.png" alt="" loading="lazy" width="32" height="32" draggable="false">` : "";
 // [key, label, first direction]: a second click on the same one turns it round
 const BAG_SORTS = () => [["slot", L("Bag order", "収納順"), 1], ["name", L("Name", "名前"), 1], ["got", L("Got", "入手日時"), -1],
   ["type", L("Type", "種類"), 1], ["level", L("Level", "レベル"), -1], ["qty", L("Qty", "個数"), -1]];
@@ -682,20 +682,71 @@ function sortBagItems(items) {
   return [...items].sort((a, b) => dir * cmp(a, b) || coll.compare(a.name, b.name) || a.slot - b.slot);
 }
 
-// The Bags tab shows one bag at a time, every item of it on one screen (a bag holds at most 80): small tiles in columns.
+// The Bags tab shows a bag with every item of it on one screen (a bag holds at most 80): small tiles in columns. Since
+// 2.9.0 two bags side by side (the Inventory and the Mog Safe, at first): drag a tile onto the other bag, or onto any
+// bag's tab, to move it there (picked items go together). "Side by side" turns the second bag off.
+const bagById = (s, id) => s.bags.find((b) => b.id === id);
+function shownBags(s) {
+  const left = bagById(s, S.ui.bagShown) || s.bags[0];
+  S.ui.bagShown = left.id;
+  if (S.ui.bagSide === false || s.bags.length < 2) return [left];
+  let right = bagById(s, S.ui.bagShown2);
+  if (!right || right.id === left.id)
+    right = (left.id !== 1 && bagById(s, 1)) || (left.id !== 0 && bagById(s, 0)) || s.bags.find((b) => b.id !== left.id);
+  S.ui.bagShown2 = right.id;
+  return [left, right];
+}
+const canChangeItems = (s) => ["live", "stopped"].includes((s.live || {}).mode);
+
 function bagsHtml(s) {
   const all = new Set(s.bags.flatMap((b) => b.items.map((it) => bagKey(b.id, it))));
   S.ui.isel = (S.ui.isel || []).filter((k) => all.has(k));         // picks of items no longer there are dropped
   const sel = new Set(S.ui.isel);
   const live = s.live || { mode: "stopped" };
-  const bag = s.bags.find((b) => b.id === S.ui.bagShown) || s.bags[0];
-  if (!bag) return `<h2>${L("Bags", "収納")}</h2><p class="muted">${L("No bags.", "収納がありません。")}</p>`;
-  S.ui.bagShown = bag.id;
+  if (!s.bags.length) return `<h2>${L("Bags", "収納")}</h2><p class="muted">${L("No bags.", "収納がありません。")}</p>`;
+  const panes = shownBags(s);
+  const two = panes.length > 1;
   const key = S.ui.bagSort || "slot";
   const dirNow = S.ui.bagDir ?? (BAG_SORTS().find((x) => x[0] === key)?.[2] ?? 1);
   const sorts = BAG_SORTS().map(([k, label]) => `<button data-bagsort="${k}" class="${k === key ? "on" : ""}">${label}${k === key && k !== "slot" ? (dirNow > 0 ? " ↑" : " ↓") : ""}</button>`).join("");
   const picksIn = (b) => b.items.filter((it) => sel.has(bagKey(b.id, it))).length;
-  const tabs = s.bags.map((b) => `<button data-bagshow="${b.id}" class="${b.id === bag.id ? "on" : ""}">${esc(b.name)} <span class="muted small">${b.items.length}/${b.size}</span>${picksIn(b) ? ` <span class="tag pend">${picksIn(b)}</span>` : ""}</button>`).join("");
+  const tabs = s.bags.map((b) => `<button data-bagshow="${b.id}" data-drop="${b.id}" class="${b.id === panes[0].id ? "on" : ""} ${two && b.id === panes[1].id ? "on2" : ""}">${esc(b.name)} <span class="muted small">${b.items.length}/${b.size}</span>${picksIn(b) ? ` <span class="tag pend">${picksIn(b)}</span>` : ""}</button>`).join("");
+  const n = sel.size;
+  const mode = {
+    live: `<span class="pill ok" title="${L("Moves and removals happen in the game at once (a backup is saved before a removal).", "移動と削除はすぐにゲームに反映されます（削除の前にバックアップを保存します）。")}">${L("Playing: changes at once", "ゲーム中：すぐ反映")}</span>`,
+    stopped: `<span class="pill" title="${L("Moves are written at once; removals line up under Pending changes and Apply writes them.", "移動はすぐに書き込みます。削除は「変更予定」に並び、「書き込む」で書き込みます。")}">${L("World stopped", "ワールド停止中")}</span>`,
+  }[live.mode] || `<span class="pill warn" title="${esc(live.why || "")}">${L("World running: can't change items now", "ワールド起動中：今は変更不可")}</span>`;
+  const canChange = canChangeItems(s);
+  const help = L(`Move items: drag an item onto the other bag, or onto any bag's tab at the top. Picked items go together when you drag one of them. Or pick items and choose a bag under "Move picked to". Each goes to the first free slot of that bag, as in the game's own menu. While you play, it happens in the game at once (from anywhere, the Mog Safe too).
+Pick items: tick an item's box (or Ctrl+click it), Shift+click for every item between, drag a box over several (starting on a picked item unpicks), or a group's box for the whole group.
+Keyboard: arrows move (Up/Down down the list, Left/Right across), Space picks, Shift+arrow picks while moving, Ctrl+A picks the bag, Esc clears, Delete removes the picked items.
+Hover over an item (or move to it with the arrows) for the game's item window, with what the item is used for. Click the item to keep the window open: its names (NMs, quests, missions, NPCs) open their wiki page in your browser. ×, Esc or a click elsewhere closes it.
+The time under each item is when the editor first saw it in the bag: the world doesn't record it. "Before tracking": it was there before ${gotText(s.items_since)}.`,
+    `移動：アイテムをもう一方の収納へ、または上の収納のタブへドラッグします。選択したアイテムのどれかをドラッグすると、選択したものがまとめて移ります。または選択してから「選択したものを移動」で収納を選びます。ゲームのメニューと同じく、移動先の最初の空き枠に入ります。ゲーム中はすぐにゲームに反映されます（どこにいてもモグ金庫へも移せます）。
+選択：チェックボックス（または Ctrl+クリック）で1つ、Shift+クリックで間をまとめて、ドラッグで囲んだものをまとめて（選択済みのアイテムから始めると解除）、グループの見出しのチェックでグループごと。
+キーボード：矢印で移動（上下はリストの順、左右は隣の列）、Space で選択・解除、Shift+矢印で移動しながら選択、Ctrl+A で収納のすべて、Esc で解除、Delete で選択したアイテムを削除。
+アイテムにマウスを乗せる（または矢印で移る）と、ゲームのアイテム説明と用途が出ます。アイテムをクリックすると説明が残り、名前（NM、クエスト、ミッション、NPC）をクリックするとブラウザで Wiki のページが開きます。×、Esc、ほかの場所のクリックで閉じます。
+各アイテムの日時は、エディターが収納の中に初めて見つけた日時です（ワールドには記録されません）。「記録開始前」は ${gotText(s.items_since)} より前からあったものです。`);
+  const moveTo = s.bags.map((b) => `<option value="${b.id}">${esc(b.name)}${L(` (${b.size - b.used} free)`, `（空き${b.size - b.used}）`)}</option>`).join("");
+  return `<div class="bagtabs">${tabs}<span class="grow"></span>${mode}</div>
+    <div class="bagbar"><span class="muted small">${L("Sort", "並び順")}</span>${sorts}
+      <span class="help" tabindex="0" title="${esc(help)}${live.why && !canChange ? esc("\n\n" + live.why) : ""}">?</span>
+      <span class="grow"></span>
+      <label class="small"><input type="checkbox" id="bagSide" ${two ? "checked" : ""} ${s.bags.length < 2 ? "disabled" : ""}> ${L("Two bags side by side", "2つの収納を並べる")}</label></div>
+    <div class="pickbar">
+      <span class="picked ${n ? "" : "muted"}">${L(`${n} picked`, `${n}件を選択中`)}</span>
+      <select id="movePicked" ${n && canChange ? "" : "disabled"} title="${L("Move the picked items to another bag", "選択したアイテムをほかの収納へ移動")}">
+        <option value="">${L(`Move ${n || ""} picked to…`, `選択した${n || ""}件を移動…`)}</option>${moveTo}</select>
+      <button class="danger big" id="rmPicked" ${n && canChange ? "" : "disabled"}>${L(`Remove ${n || ""} picked`, `選択した${n || ""}件を削除`)}</button>
+      <button class="ghost" id="pickNone" ${n ? "" : "disabled"}>${L("Clear", "解除")}</button>
+      <span class="muted small">${L("drag an item to another bag: move · box / Ctrl+click · Shift+click · drag a box · arrows + Space · Delete", "アイテムをほかの収納へドラッグ：移動・チェック／Ctrl+クリック・Shift+クリック・囲む・矢印＋Space・Delete")}</span></div>
+    <div class="bagpanes ${two ? "two" : ""}">${panes.map((b, i) => bagPane(s, b, i, sel, two)).join("")}</div>`;
+}
+
+// One bag: its header (which bag, how full, a box for all of it) and its tiles. The whole pane takes items dropped on it.
+function bagPane(s, bag, side, sel, two) {
+  const live = s.live || { mode: "stopped" };
+  const key = S.ui.bagSort || "slot";
   const queuedRm = (it) => live.mode === "stopped" && queued((r) => r.op === "remove_item" && r.container === bag.id && r.slot === it.slot);
   const items = sortBagItems(bag.items);
   const free = items.filter((it) => !queuedRm(it));
@@ -723,35 +774,20 @@ function bagsHtml(s) {
       const on = members.length > 0 && members.every((x) => sel.has(bagKey(bag.id, x)));
       head = `<div class="ghead" title="${L("Pick or unpick the whole group", "グループをまとめて選択・解除")}"><label class="gpick"><input type="checkbox" tabindex="-1" ${on ? "checked" : ""} ${members.length ? "" : "disabled"}><span>${esc(lastGroup)}</span></label><b>${groups[lastGroup].length}</b></div>`;
     }
-    return `${head}<div class="tile ${rq ? "pending" : ""} ${sel.has(k) ? "sel" : ""}" data-iid="${it.item}" data-k="${k}" tabindex="${k === focus ? 0 : -1}">
-      <input type="checkbox" data-isel="${k}" tabindex="-1" ${sel.has(k) ? "checked" : ""} ${rq ? "disabled" : ""} aria-label="${L("pick", "選択")}">
+    return `${head}<div class="tile ${rq ? "pending" : ""} ${it.moving ? "moving" : ""} ${sel.has(k) ? "sel" : ""}" data-iid="${it.item}" data-k="${k}" tabindex="${k === focus ? 0 : -1}">
+      <input type="checkbox" data-isel="${k}" tabindex="-1" ${sel.has(k) ? "checked" : ""} ${rq || it.moving ? "disabled" : ""} aria-label="${L("pick", "選択")}">
       ${iconImg(it.item)}<span class="tname"><span class="tline">${esc(it.name)}${it.qty > 1 ? `<b class="qty"> ×${it.qty}</b>` : ""}${it.equipped ? `<span class="tag main">${L("E", "装")}</span>` : ""}</span><span class="tsub">${esc(sub)}</span></span>
-      <button class="x" data-rm="${bag.id}:${it.slot}" tabindex="-1" data-label="${esc(it.name)}" ${rq ? "disabled" : ""} title="${L("Remove this item", "このアイテムを削除")}">✕</button></div>`;
+      <button class="x" data-rm="${bag.id}:${it.slot}" tabindex="-1" data-label="${esc(it.name)}" ${rq || it.moving ? "disabled" : ""} title="${L("Remove this item", "このアイテムを削除")}">✕</button></div>`;
   }).join("");
-  const n = sel.size;
-  const mode = {
-    live: `<span class="pill ok" title="${L("Removals happen in the game at once (a backup is saved first).", "削除はすぐにゲームに反映されます（先にバックアップを保存します）。")}">${L("Playing: removes at once", "ゲーム中：すぐ反映")}</span>`,
-    stopped: `<span class="pill" title="${L("Removals line up under Pending changes; Apply writes them.", "削除は「変更予定」に並び、「書き込む」で書き込みます。")}">${L("World stopped", "ワールド停止中")}</span>`,
-  }[live.mode] || `<span class="pill warn" title="${esc(live.why || "")}">${L("World running: can't remove now", "ワールド起動中：今は削除不可")}</span>`;
-  const canRemove = live.mode === "live" || live.mode === "stopped";
-  const help = L(`Pick items: tick an item's box (or Ctrl+click it), Shift+click for every item between, drag a box over several (starting on a picked item unpicks), or a group's box for the whole group.
-Keyboard: arrows move (Up/Down down the list, Left/Right across), Space picks, Shift+arrow picks while moving, Ctrl+A picks the bag, Esc clears, Delete removes the picked items.
-Hover over an item (or move to it with the arrows) for the game's item window, with what the item is used for. Click the item to keep the window open: its names (NMs, quests, missions, NPCs) open their wiki page in your browser. ×, Esc or a click elsewhere closes it.
-The time under each item is when the editor first saw it in the bag: the world doesn't record it. "Before tracking": it was there before ${gotText(s.items_since)}.`,
-    `選択：チェックボックス（または Ctrl+クリック）で1つ、Shift+クリックで間をまとめて、ドラッグで囲んだものをまとめて（選択済みのアイテムから始めると解除）、グループの見出しのチェックでグループごと。
-キーボード：矢印で移動（上下はリストの順、左右は隣の列）、Space で選択・解除、Shift+矢印で移動しながら選択、Ctrl+A で収納のすべて、Esc で解除、Delete で選択したアイテムを削除。
-アイテムにマウスを乗せる（または矢印で移る）と、ゲームのアイテム説明と用途が出ます。アイテムをクリックすると説明が残り、名前（NM、クエスト、ミッション、NPC）をクリックするとブラウザで Wiki のページが開きます。×、Esc、ほかの場所のクリックで閉じます。
-各アイテムの日時は、エディターが収納の中に初めて見つけた日時です（ワールドには記録されません）。「記録開始前」は ${gotText(s.items_since)} より前からあったものです。`);
-  return `<div class="bagtabs">${tabs}<span class="grow"></span>${mode}</div>
-    <div class="bagbar"><span class="muted small">${L("Sort", "並び順")}</span>${sorts}
-      <span class="help" tabindex="0" title="${esc(help)}${live.why && !canRemove ? esc("\n\n" + live.why) : ""}">?</span></div>
-    ${items.length ? `<div class="pickbar">
-      <label class="pickall"><input type="checkbox" id="bagAll" ${allOn ? "checked" : ""} ${free.length ? "" : "disabled"}> ${L("All", "すべて")}</label>
-      <span class="picked ${n ? "" : "muted"}">${L(`${n} picked`, `${n}件を選択中`)}</span>
-      <button class="danger big" id="rmPicked" ${n && canRemove ? "" : "disabled"}>${L(`Remove ${n || ""} picked`, `選択した${n || ""}件を削除`)}</button>
-      <button class="ghost" id="pickNone" ${n ? "" : "disabled"}>${L("Clear", "解除")}</button>
-      <span class="muted small">${L("box / Ctrl+click · Shift+click · drag · arrows + Space · Delete · click: item window", "チェック／Ctrl+クリック・Shift+クリック・ドラッグ・矢印＋Space・Delete・クリック：説明を固定")}</span></div>
-    <div class="tiles">${tiles}</div>` : `<p class="muted">${L("This bag is empty.", "この収納は空です。")}</p>`}`;
+  const which = two && side === 1
+    ? `<select data-paneshow title="${L("The bag on this side", "こちら側の収納")}">${s.bags.map((b) => `<option value="${b.id}" ${b.id === bag.id ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select>`
+    : `<b>${esc(bag.name)}</b>`;
+  return `<section class="bagpane" data-drop="${bag.id}">
+      <div class="panehead">${which}<span class="muted small">${bag.items.length}/${bag.size}</span><span class="grow"></span>
+        ${items.length ? `<label class="pickall small"><input type="checkbox" data-bagall="${bag.id}" ${allOn ? "checked" : ""} ${free.length ? "" : "disabled"}> ${L("All", "すべて")}</label>` : ""}</div>
+      ${items.length ? `<div class="tiles" data-bag="${bag.id}">${tiles}</div>`
+    : `<p class="muted empty">${L("This bag is empty.", "この収納は空です。")}${two ? L(" Drag items here.", "ここへアイテムをドラッグできます。") : ""}</p>`}
+    </section>`;
 }
 
 // what to remove ([{bag, slot, item, name}]) for these bag keys
@@ -788,18 +824,62 @@ async function removeFromBags(picks) {
   await loadState();
 }
 
-// Every item of the bag on one screen: as many columns as it takes for the rows to fit the window's height (tiles no
+// Moving (2.9.0): at once, with the world stopped (straight into the database) or while playing (in the game, through
+// the world's server half). No question and no backup: a move takes nothing away, and dragging it back undoes it. The
+// tiles go to the other bag straight away, marked as moving, until the editor or the world answers.
+async function moveItems(picks, to) {
+  const s = S.state;
+  const target = bagById(s, to);
+  if (!target) return;
+  const worn = picks.filter((p) => p.equipped && p.bag !== to);
+  picks = picks.filter((p) => p.bag !== to && !p.equipped);
+  if (!picks.length) {
+    if (worn.length) banner(esc(L("Equipped items stay where they are: take them off in the game first.", "装備中のアイテムは移動できません（先にゲームで外してください）。")), "bad");
+    return;
+  }
+  if (!canChangeItems(s)) { banner(esc((s.live || {}).why || L("Items can't be moved now.", "今はアイテムを移動できません。")), "bad"); return; }
+  const used = new Set(target.items.map((it) => it.slot));
+  if (to === 0) used.add(0);
+  for (const p of picks) {
+    const src = bagById(s, p.bag), i = src?.items.findIndex((x) => x.slot === p.slot && x.item === p.item) ?? -1;
+    let slot = 1;
+    while (used.has(slot)) slot++;
+    if (i < 0 || slot > target.size) continue;            // (a full bag: the answer says so)
+    const [it] = src.items.splice(i, 1);
+    used.add(slot);
+    target.items.push({ ...it, slot, moving: true });
+    src.used--;
+    target.used++;
+  }
+  S.ui.isel = [];
+  render();
+  try {
+    const r = await api("/api/move", { charid: S.charid, items: picks.map(({ bag, slot, item }) => ({ bag, slot, item })), to });
+    const ok = r.results.filter((x) => x.kind === "ok"), bad = r.results.filter((x) => x.kind !== "ok");
+    const name = target.name, where = r.live ? L(" in the game", "（ゲーム内）") : "";
+    const said = ok.length === 1 && !bad.length
+      ? L(`Moved ${picks[0].name} to the ${name}${where}.`, `「${picks[0].name}」を${name}へ移動しました${where}。`)
+      : L(`Moved ${ok.length} of ${r.results.length} items to the ${name}${where}.`, `${r.results.length}件中${ok.length}件を${name}へ移動しました${where}。`);
+    const extra = bad.map((x) => `${esc(bagById(s, x.bag)?.items.find((it) => it.slot === x.slot)?.name || picks.find((p) => p.bag === x.bag && p.slot === x.slot)?.name || "")}: ${esc(x.text)}`)
+      .concat(worn.length ? [esc(L(`${worn.length} equipped item(s) stayed: take them off first.`, `装備中の${worn.length}件は移動していません（先に外してください）。`))] : []);
+    banner(`${esc(said)}${extra.length ? `<br>${extra.join("<br>")}` : ""}`, bad.length || worn.length ? "bad" : "ok");
+  } catch (e) { banner(esc(e.message), "bad"); }
+  await loadState();
+}
+
+// Every item of a bag on one screen: as many columns as it takes for the rows to fit the window's height (tiles no
 // narrower than 150 px; past that the page scrolls).
 // As big as the screen allows: the tallest tiles (32 to 64 px; their text and icon grow with them) whose rows fit the
 // window's height, each tile at least 5 times as wide as it is tall. Tiles run down the columns, like a list, so a
 // group's header (one tile's room) sits above its items; a header that would end a column moves to the next one.
-// Past the smallest size the page scrolls.
+// Past the smallest size the page scrolls. With two bags side by side each fits its own half.
 const TILE_MIN_H = 32, TILE_MAX_H = 64, TILE_RATIO = 5, TILE_NARROWEST = 130;
-function fitTiles(reserve = 0) {
-  const grid = $("#panel .tiles");
-  if (!grid) return;
+function fitTiles() {
+  document.querySelectorAll("#panel .tiles").forEach((grid) => fitGrid(grid));
+}
+function fitGrid(grid, reserve = 0) {
   grid.querySelectorAll(".gap").forEach((e) => e.remove());
-  const cells = [...grid.children];
+  const cells = [...grid.children].filter((c) => !c.classList.contains("marquee"));
   // the room under the grid: the panel's padding and border, then the page's margin
   const px = (el, prop) => parseFloat(getComputedStyle(el)[prop]) || 0;
   const below = px($("#panel"), "paddingBottom") + px($("#panel"), "borderBottomWidth") + px($("main"), "paddingBottom") + 2;
@@ -835,14 +915,13 @@ function fitTiles(reserve = 0) {
   // whatever sits below the grid in the panel (its padding, the page's margin) must fit too: if the panel still ends
   // below the window, fit again in that much less height
   const over = Math.ceil($("#panel").getBoundingClientRect().bottom + parseFloat(getComputedStyle($("main")).paddingBottom) - innerHeight);
-  if (over > 0 && !reserve && pick.h > TILE_MIN_H) fitTiles(over + 2);
+  if (over > 0 && !reserve && pick.h > TILE_MIN_H) fitGrid(grid, over + 2);
 }
 window.addEventListener("resize", () => { if (S.tab === "bags") fitTiles(); });
 
 function bindBags(p) {
   fitTiles();
-  const grid = $(".tiles", p);
-  const rows = [...p.querySelectorAll(".tile")];
+  const allRows = [...p.querySelectorAll(".tile")];
   const usable = (r) => !r.querySelector("[data-isel]").disabled;
   const picked = () => S.ui.isel || [];
   // every change of the picks redraws; the keyboard's place (the focused item) is found again afterwards
@@ -854,19 +933,66 @@ function bindBags(p) {
   const pickRun = (keys, on) => setPicks(on ? [...picked(), ...keys] : picked().filter((x) => !keys.includes(x)));
   if (S.ui.bagRefocus) {
     S.ui.bagRefocus = false;
-    const again = rows.find((r) => r.dataset.k === S.ui.bagFocus);
+    const again = allRows.find((r) => r.dataset.k === S.ui.bagFocus);
     if (again) {
       again.focus({ preventScroll: true });
       if (again.matches(":focus-visible")) S.tipFor?.(again);       // (keyboard picks: its window stays open)
     }
   }
-  p.querySelectorAll("[data-bagshow]").forEach((b) => b.onclick = () => { S.ui.bagShown = +b.dataset.bagshow; render(); });
+  p.querySelectorAll("[data-bagshow]").forEach((b) => b.onclick = () => {
+    const id = +b.dataset.bagshow;
+    if (id === S.ui.bagShown2) S.ui.bagShown2 = S.ui.bagShown;        // the bag shown on the right swaps sides
+    S.ui.bagShown = id;
+    render();
+  });
+  const right = $("[data-paneshow]", p);
+  if (right) right.onchange = () => {
+    const id = +right.value;
+    if (id === S.ui.bagShown) S.ui.bagShown = S.ui.bagShown2;
+    S.ui.bagShown2 = id;
+    render();
+  };
+  const side = $("#bagSide", p);
+  if (side) side.onchange = () => { S.ui.bagSide = side.checked; render(); };
   p.querySelectorAll("[data-bagsort]").forEach((b) => b.onclick = () => {
     const k = b.dataset.bagsort, first = BAG_SORTS().find((x) => x[0] === k)[2];
     if ((S.ui.bagSort || "slot") === k) S.ui.bagDir = -(S.ui.bagDir ?? first);
     else { S.ui.bagSort = k; S.ui.bagDir = first; }
     render();
   });
+  p.querySelectorAll("[data-bagall]").forEach((box) => box.onchange = () => {
+    const rows = [...p.querySelectorAll(`.tiles[data-bag="${box.dataset.bagall}"] .tile`)];
+    pickRun(rows.filter(usable).map((r) => r.dataset.k), box.checked);
+  });
+  const none = $("#pickNone", p);
+  if (none) none.onclick = () => setPicks([]);
+  const rm = $("#rmPicked", p);
+  if (rm) rm.onclick = () => removeFromBags(bagPicks(picked()));
+  const mv = $("#movePicked", p);
+  if (mv) mv.onchange = () => { if (mv.value !== "") moveItems(bagPicks(picked()), +mv.value); };
+  p.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => {
+    const [bag, slot] = b.dataset.rm.split(":").map(Number);
+    removeFromBags(bagPicks([`${bag}:${slot}:${bagById(S.state, bag)?.items.find((x) => x.slot === slot)?.item}`]));
+  });
+  // a group's header (or its box) picks or unpicks the whole group
+  const groupKeys = (h) => {
+    const keys = [];
+    for (let el = h.nextElementSibling; el && !el.classList.contains("ghead"); el = el.nextElementSibling)
+      if (el.classList.contains("tile") && usable(el)) keys.push(el.dataset.k);
+    return keys;
+  };
+  p.querySelectorAll(".ghead").forEach((h) => h.onclick = (e) => {
+    e.preventDefault();
+    const keys = groupKeys(h);
+    pickRun(keys, keys.some((k) => !picked().includes(k)));
+  });
+  p.querySelectorAll(".tiles").forEach((grid) => bindBagGrid(grid, { usable, picked, setPicks, pickRun }));
+}
+
+// One bag's tiles: clicks, the keyboard, a box dragged over them to pick, and an item dragged out to another bag.
+function bindBagGrid(grid, { usable, picked, setPicks, pickRun }) {
+  const rows = [...grid.querySelectorAll(".tile")];
+  const bag = +grid.dataset.bag;
   // a click on a tile's box (or Ctrl+click) picks it; Shift picks the run from the last one picked, in the order shown.
   // A plain click on the tile keeps its item window open (with its links).
   rows.forEach((row) => {
@@ -885,29 +1011,6 @@ function bindBags(p) {
     };
     row.onfocus = () => { S.ui.bagFocus = row.dataset.k; };
   });
-  // a group's header (or its box) picks or unpicks the whole group
-  const groupKeys = (h) => {
-    const keys = [];
-    for (let el = h.nextElementSibling; el && !el.classList.contains("ghead"); el = el.nextElementSibling)
-      if (el.classList.contains("tile") && usable(el)) keys.push(el.dataset.k);
-    return keys;
-  };
-  p.querySelectorAll(".ghead").forEach((h) => h.onclick = (e) => {
-    e.preventDefault();
-    const keys = groupKeys(h);
-    pickRun(keys, keys.some((k) => !picked().includes(k)));
-  });
-  const all = $("#bagAll", p);
-  if (all) all.onchange = () => pickRun(rows.filter(usable).map((r) => r.dataset.k), all.checked);
-  const none = $("#pickNone", p);
-  if (none) none.onclick = () => setPicks([]);
-  const rm = $("#rmPicked", p);
-  if (rm) rm.onclick = () => removeFromBags(bagPicks(picked()));
-  p.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => {
-    const [bag, slot] = b.dataset.rm.split(":").map(Number);
-    removeFromBags(bagPicks([`${bag}:${slot}:${S.state.bags.find((x) => x.id === bag)?.items.find((x) => x.slot === slot)?.item}`]));
-  });
-  if (!grid) return;
 
   // the keyboard: Up/Down go down the list (the tiles run down the columns), Left/Right to the nearest tile of the next
   // column; Space picks, Shift+arrow picks on the way, Ctrl+A the bag, Esc clears, Delete removes the picked items
@@ -958,22 +1061,54 @@ function bindBags(p) {
     if (e.shiftKey && usable(next)) pickRun([next.dataset.k], true);
   };
 
-  // dragging a box over the tiles picks every tile it touches (unpicks, when it starts on a picked tile); a press
-  // that doesn't move is an ordinary click
+  // A press that moves drags a box over the tiles: every tile it touches is picked (unpicked, when it starts on a picked
+  // tile). Started on an item and taken over another bag (the other side, or a bag's tab), it carries the item there
+  // instead, with every picked item of this bag when it started on a picked one; let go to move them. A press that
+  // doesn't move is an ordinary click.
   grid.onmousedown = (e) => {
-    if (e.button !== 0 || e.target.closest("button") || e.target.closest(".ghead")) return;
+    if (e.button !== 0 || e.target.closest("button") || e.target.closest(".ghead") || e.target.matches("[data-isel]")) return;
     const start = { x: e.clientX, y: e.clientY };
     const from = e.target.closest(".tile");
     const unpick = !!from && picked().includes(from.dataset.k);
-    let box = null, touched = [];
+    const carried = !from || !usable(from) ? [] : unpick
+      ? rows.filter((r) => usable(r) && picked().includes(r.dataset.k)).map((r) => r.dataset.k)
+      : [from.dataset.k];
+    let box = null, ghost = null, over = null, touched = [];
+    const dropAt = (x, y) => {
+      const t = document.elementFromPoint(x, y)?.closest?.("[data-drop]");
+      return t && +t.dataset.drop !== bag && carried.length && canChangeItems(S.state) ? t : null;
+    };
     const move = (m) => {
-      if (!box && Math.hypot(m.clientX - start.x, m.clientY - start.y) < 6) return;
+      if (!box && !ghost && Math.hypot(m.clientX - start.x, m.clientY - start.y) < 6) return;
+      m.preventDefault();
+      $("#itip")?.classList.add("hidden");
+      const target = dropAt(m.clientX, m.clientY);
+      if (over && over !== target) over.classList.remove("dropover");
+      over = target;
+      if (target) {                                          // carrying items to another bag
+        target.classList.add("dropover");
+        rows.forEach((t) => t.classList.remove("drag-on", "drag-off"));
+        if (box) box.style.display = "none";
+        if (!ghost) {
+          ghost = document.createElement("div");
+          ghost.className = "dragghost";
+          document.body.appendChild(ghost);
+        }
+        const first = rows.find((r) => r.dataset.k === carried[0]);
+        const name = first?.querySelector(".tline")?.firstChild?.textContent || "";
+        const to = bagById(S.state, +target.dataset.drop)?.name || "";
+        ghost.innerHTML = `${first?.querySelector(".icon")?.outerHTML || ""}<span>${esc(carried.length > 1
+          ? L(`${carried.length} items → ${to}`, `${carried.length}件 → ${to}`) : `${name} → ${to}`)}</span>`;
+        Object.assign(ghost.style, { left: `${m.clientX + 14}px`, top: `${m.clientY + 10}px`, display: "" });
+        return;
+      }
+      if (ghost) ghost.style.display = "none";
       if (!box) {
         box = document.createElement("div");
         box.className = "marquee";
         grid.appendChild(box);
-        $("#itip")?.classList.add("hidden");
       }
+      box.style.display = "";
       const g = grid.getBoundingClientRect();
       const x1 = Math.min(start.x, m.clientX), x2 = Math.max(start.x, m.clientX);
       const y1 = Math.min(start.y, m.clientY), y2 = Math.max(start.y, m.clientY);
@@ -984,16 +1119,20 @@ function bindBags(p) {
         t.classList.toggle(unpick ? "drag-off" : "drag-on", hit);
         return hit;
       });
-      m.preventDefault();
     };
-    const up = () => {
+    const up = (u) => {
       document.removeEventListener("mousemove", move);
       document.removeEventListener("mouseup", up);
-      if (!box) return;                                   // a click: the tile's own handler does it
+      if (!box && !ghost) return;                         // a click: the tile's own handler does it
       S.ui.dragged = true;
       setTimeout(() => { S.ui.dragged = false; }, 0);     // (the click that follows this mouseup is not a pick)
-      box.remove();
-      pickRun(touched.map((t) => t.dataset.k), !unpick);
+      const target = dropAt(u.clientX, u.clientY);
+      box?.remove();
+      ghost?.remove();
+      over?.classList.remove("dropover");
+      if (target) moveItems(bagPicks(carried), +target.dataset.drop);
+      else if (box && box.style.display !== "none") pickRun(touched.map((t) => t.dataset.k), !unpick);
+      else rows.forEach((t) => t.classList.remove("drag-on", "drag-off"));
     };
     document.addEventListener("mousemove", move);
     document.addEventListener("mouseup", up);
@@ -1005,6 +1144,7 @@ function bindBags(p) {
 setInterval(() => {
   if (S.tab !== "bags" || (S.state?.live || {}).mode === "stopped" || document.hidden) return;
   if (!$("#itip")?.classList.contains("hidden") || !$("#modal").classList.contains("hidden")) return;
+  if (document.querySelector(".dragghost, .marquee")) return;          // (not in the middle of a drag)
   loadState().catch(() => {});
 }, 15000);
 

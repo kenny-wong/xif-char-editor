@@ -475,6 +475,35 @@ class ServerModuleTests(unittest.TestCase):
         self.assertTrue(self.run_cmd("remove 0 40 859", player=p)[0].startswith("xifedit:done|"))
         self.assertTrue(self.run_cmd("remove 0 70 859", player=p)[0].startswith("xifedit:done|"), "now it is the first")
 
+    def test_move_between_bags(self):
+        """2.9.0: "move <bag> <slot> <id> <to>" hands the move to the map server's XifoMoveItem (from any zone), after
+        the same checks as a removal; a map server without it is told so."""
+        p = self.player()
+        p.stored["5:3"] = self.lua.table_from({"id": 4112, "qty": 7})
+        g = self.lua.globals()
+        self.assertIn("needs XifoMoveItem", self.run_cmd("move 5 3 4112 0", player=p)[0])
+        self.lua.execute("""
+            move_answer, move_calls = { ok = true, slot = 9 }, {}
+            function XifoMoveItem(charId, from, slot, id, to)
+                move_calls[#move_calls + 1] = { charId, from, slot, id, to }
+                return move_answer
+            end
+        """)
+        said = self.run_cmd("move 5 3 4112 0", player=p)
+        self.assertEqual(said[0], "xifedit:done|7 x potion moved from the Mog Satchel to the inventory.")
+        self.assertEqual(list(g.move_calls[1].values()), [21828, 5, 3, 4112, 0])
+        self.assertTrue(self.run_cmd("move 5 3 4096 0", player=p)[0].startswith("xifedit:error|That item is no longer"))
+        self.assertTrue(self.run_cmd("move 5 3 4112 5", player=p)[0].startswith("xifedit:error|Pick another bag"))
+        self.assertTrue(self.run_cmd("move 5 3 4112 3", player=p)[0].startswith("xifedit:error|Pick another bag"))
+        for why, text in (("worn", "equipped: take it off first"), ("full", "inventory is full"),
+                          ("closed", "not open for this character"), ("odd", "would not move potion")):
+            g.move_answer = self.lua.table_from({"ok": False, "why": why})
+            self.assertIn(text, self.run_cmd("move 5 3 4112 0", player=p)[0], why)
+        self.assertEqual(len(g.move_calls), 5, "the refused ones above never reached the map server")
+        p.bagFree[1] = 0                                                     # a full Mog Safe: not even asked
+        self.assertIn("Mog Safe is full", self.run_cmd("move 5 3 4112 1", player=p)[0])
+        self.assertEqual(len(g.move_calls), 5)
+
     def test_live_requests_from_the_desktop_app(self):
         """While the world runs, the app's requests (log/xifedit-live-in.txt) go through the same remove, for a
         character who is logged in; the answers land in log/xifedit-live-out.txt and a heartbeat in xifedit-live.txt."""
@@ -509,8 +538,13 @@ class ServerModuleTests(unittest.TestCase):
         self.assertEqual(answers[0], "7-1|ok|2 x potion removed from the inventory.")
         self.assertTrue(answers[1].startswith("7-2|error|That item is no longer in that slot"))
         self.assertTrue(answers[2].startswith("7-3|offline|"), "a character who isn't logged in")
-        self.assertTrue(answers[3].startswith("7-4|error|Unknown request"), "only removals")
+        self.assertTrue(answers[3].startswith("7-4|error|Unknown request"), "only removals and moves")
         self.assertEqual(list(p.deleted.values()), [4112, 2, 0, 4])
+        p.stored["0:6"] = self.lua.table_from({"id": 4112, "qty": 3})            # a move (2.9.0)
+        self.lua.execute("function XifoMoveItem() return { ok = true, slot = 1 } end")
+        g.files[live.input] = "7-5 21828 en move 0 6 4112 5\n"
+        tick()
+        self.assertEqual(str(g.files[live.output]).splitlines()[-1], "7-5|ok|3 x potion moved from the inventory to the Mog Satchel.")
         g.files[live.input] = "8-1 21828 ja remove 0 4 4112\n"
         g.coop_file = "return { hosting = true, world = 'w' }"                 # hosting co-op: refused as in game
         p.deleted = None

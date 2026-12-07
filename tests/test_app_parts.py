@@ -1,4 +1,5 @@
-"""Parts of the desktop app that need no database: the item browser's filing, and the in-game add-on's installer
+"""Parts of the desktop app that need no database: the item browser's filing, moving items between bags, and the
+in-game add-on's installer
 (run against a made-up XI Forever Offline folder in a temp directory, never the real one).
 
     .venv\\Scripts\\python.exe -m unittest tests.test_app_parts -v
@@ -13,7 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 from xifedit import gamedata as G  # noqa: E402
-from xifedit.character import OTHER_CAT, item_category, item_tree, jobs_text  # noqa: E402
+from xifedit.character import (OTHER_CAT, Character, EditError, item_category, item_tree, jobs_text,  # noqa: E402
+                               move_item, move_sql)
 from xifedit.db import EditorError  # noqa: E402
 from xifedit.ingame import Install, bundled_dir  # noqa: E402
 
@@ -55,6 +57,46 @@ class ItemBrowserTests(unittest.TestCase):
             handle.write("SET @H2H = 1; -- Weapons->H2h\nSET @UNUSED = 2; -- (Unused)\nSET @SWORD = 3; -- Weapons->Sword\n"
                          "SET @GENERAL_TYPE = 4; -- not a menu\nSET @LATE = 5; -- Too late\n")
         self.assertEqual(G.ah_categories(tmp), {1: "Weapons->H2h", 3: "Weapons->Sword"})
+
+
+class MoveItemTests(unittest.TestCase):
+    """2.9.0: dragging an item to another bag with the world stopped (character.move_item)."""
+
+    def char(self):
+        c = Character()
+        c.name, c.charid = "Adventurer", 21828
+        c.bag_sizes = {0: 30, 1: 3, 5: 0}
+        c.items = {(0, 0): {"item": 65535, "qty": 100, "extra": b""},          # the gil
+                   (0, 4): {"item": 4112, "qty": 7, "extra": b"" * 24},
+                   (0, 5): {"item": 12345, "qty": 1, "extra": b""},
+                   (1, 1): {"item": 640, "qty": 12, "extra": b""}}
+        c.equip = {4: (0, 5)}
+        return c
+
+    def test_moves_the_row_to_the_first_free_slot(self):
+        c = self.char()
+        self.assertEqual(move_item(c, 0, 4, 4112, 1), 2)
+        self.assertNotIn((0, 4), c.items)
+        self.assertEqual(c.items[(1, 2)], {"item": 4112, "qty": 7, "extra": b"" * 24}, "the same row, extra data kept")
+        self.assertEqual(move_sql(21828, 0, 4, 1, 2),
+                         ("UPDATE char_inventory SET location = ?, slot = ? WHERE charid = ? AND location = ? AND slot = ?",
+                          (1, 2, 21828, 0, 4)))
+        self.assertEqual(move_item(c, 1, 1, 640, 0), 1, "into the inventory: slot 0 is the gil's")
+
+    def test_refusals(self):
+        c = self.char()
+        for args, text in (((0, 4, 4096, 1), "no longer in that slot"), ((0, 0, 65535, 1), "no longer in that slot"),
+                           ((0, 5, 12345, 1), "equipped"), ((0, 4, 4112, 0), "another bag"),
+                           ((0, 4, 4112, 2), "another bag"), ((0, 4, 4112, 5), "has no Mog Satchel")):
+            with self.assertRaises(EditError, msg=args) as e:
+                move_item(c, *args)
+            self.assertIn(text, str(e.exception), args)
+        c.items[(1, 2)] = {"item": 1, "qty": 1, "extra": b""}
+        c.items[(1, 3)] = {"item": 2, "qty": 1, "extra": b""}
+        with self.assertRaises(EditError) as e:
+            move_item(c, 0, 4, 4112, 1)
+        self.assertIn("Mog Safe is full", str(e.exception))
+        self.assertIn((0, 4), c.items, "nothing moved")
 
 
 class InstallTests(unittest.TestCase):
