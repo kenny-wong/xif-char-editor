@@ -18,7 +18,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.join(ROOT, "ingame", "server", "xifedit.lua")
 ADDON = os.path.join(ROOT, "ingame", "addon", "xifedit", "xifedit.lua")
 KIT_SCRIPTS = os.environ.get("XIF_KIT_SCRIPTS", r"D:\XIForeverOffline\server\scripts")
-SERVER_VERSION = re.search(r"^local VERSION = '([^']+)'", open(SERVER, encoding="utf-8").read(), re.M).group(1)
+_SERVER_TEXT = open(SERVER, encoding="utf-8").read()
+# what the server half says it is: upstream's VERSION plus this copy's OWN_VERSION (xifedit/own.py), "2.0.6+0.11.0"
+SERVER_VERSION = (re.search(r"^local VERSION = '([^']+)'", _SERVER_TEXT, re.M).group(1) + "+"
+                  + re.search(r"^local OWN_VERSION = '([^']+)'", _SERVER_TEXT, re.M).group(1))
 
 
 def _read(path):
@@ -1031,7 +1034,7 @@ class AddonTests(unittest.TestCase):
         lua.execute("frame()")
         chips = lambda: [str(c).split("##")[0] for c in lua.globals().chips.values()]
         self.assertIn("World has v0.5: restart the world", chips())
-        lua.execute("hear({ 'hello|' .. addon.version .. '|private' }); state(); frame()")
+        lua.execute("hear({ 'hello|" + SERVER_VERSION + "|private' }); state(); frame()")
         self.assertIn("Your world on this PC", chips())
         self.assertFalse(any(c.startswith("World has v") for c in chips()))
 

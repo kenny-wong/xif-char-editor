@@ -19,6 +19,10 @@ require('common');
 local imgui = require('imgui');
 local ffi = require('ffi');
 
+-- this copy's own version line on top of upstream's addon.version (xifedit/own.py); the server half says both
+local OWN_VERSION = '0.11.0';
+local FULL_VERSION = addon.version .. '+' .. OWN_VERSION;
+
 ffi.cdef[[
     const wchar_t* GetCommandLineW(void);
     int WideCharToMultiByte(unsigned int cp, unsigned long flags, const wchar_t* w, int wn, char* s, int sn, const char* d, int* u);
@@ -3280,7 +3284,7 @@ local function header()
     fontScale(1.2);
     txt('XI Forever', C.accent); same(0); txt(title);
     fontScale(1.0);
-    local v = 'v' .. addon.version .. ' - by NaturalGhast';
+    local v = 'v' .. addon.version .. ' by NaturalGhast + v' .. OWN_VERSION .. ' by Kenny Wong';
     flow(textW(v)); txt(v, C.muted);
     -- English / 日本語 (without a Japanese font the second says Japanese, and picking it says why)
     local jaL = S.font and '日本語' or 'Japanese';
@@ -3296,7 +3300,7 @@ local function header()
         local status = S.status or 'Not asked yet';
         addPill(S.refused and 'Refused' or (S.server and 'Your world on this PC'
                 or status), S.refused and 'bad' or (S.server and 'ok' or 'warn'));
-        if S.server and S.server.version and S.server.version ~= addon.version then
+        if S.server and S.server.version and S.server.version ~= FULL_VERSION then
             -- the two halves come as one version: an older world half misses what this add-on asks for
             addPill('World has v' .. S.server.version .. ': restart the world', 'warn');
         end
@@ -3455,9 +3459,9 @@ ashita.events.register('load', 'xifedit_load', function ()
     end
     -- one line in the chat log, so a player whose add-on loads with the game knows how to open it
     if S.isLocal then
-        J.say('[xifedit] Character Editor v' .. addon.version .. ' loaded. Type /xifedit to open it.');
+        J.say('[xifedit] Character Editor v' .. FULL_VERSION .. ' loaded. Type /xifedit to open it.');
     else
-        J.say('[xifedit] Character Editor v' .. addon.version .. ' loaded, but it works only on your own XI: Forever ' ..
+        J.say('[xifedit] Character Editor v' .. FULL_VERSION .. ' loaded, but it works only on your own XI: Forever ' ..
             'Offline world on this PC. Type /xifedit for why.');
     end
 end);

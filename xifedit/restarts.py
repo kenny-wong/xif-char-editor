@@ -15,9 +15,12 @@ import os
 import re
 import time
 
+from .own import full as own_full
+
 ALIVE_FOR = 15                # seconds: an older launcher-alive.json means no launcher takes requests now
 ANSWER_IN = 20                # seconds to wait for the launcher's answer (it looks every second or so)
 VERSION_LINE = re.compile(r"""^__version__\s*=\s*["']([^"']+)["']""", re.M)
+OWN_LINE = re.compile(r"""^VERSION\s*=\s*["']([^"']+)["']""", re.M)       # own.py
 
 
 def launcher_alive(kit, now=None):
@@ -55,10 +58,14 @@ def ask_launcher(kit, action, wait=ANSWER_IN, clock=time.time, sleep=time.sleep)
 
 
 def version_on_disk(package_dir):
-    """The version written in the editor's __init__.py on disk now (it may be newer than the one running), or None."""
-    try:
-        with open(os.path.join(package_dir, "__init__.py"), "r", encoding="utf-8") as handle:
-            m = VERSION_LINE.search(handle.read())
-        return m.group(1) if m else None
-    except OSError:
-        return None
+    """The version written in the editor's files on disk now (it may be newer than the one running), as own.FULL
+    gives it: __init__.py's, plus own.py's when there is one ("2.0.6+0.11.0"). None when it can't be read."""
+    def read(name, rx):
+        try:
+            with open(os.path.join(package_dir, name), "r", encoding="utf-8") as handle:
+                m = rx.search(handle.read())
+            return m.group(1) if m else None
+        except OSError:
+            return None
+    upstream = read("__init__.py", VERSION_LINE)
+    return upstream and own_full(upstream, read("own.py", OWN_LINE))

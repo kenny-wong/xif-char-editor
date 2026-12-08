@@ -311,10 +311,13 @@ class RestartTests(unittest.TestCase):
         pkg = tempfile.mkdtemp(prefix="xifedit-pkg-")
         with open(os.path.join(pkg, "__init__.py"), "w", encoding="utf-8") as f:
             f.write('"""x"""\n__version__ = "9.8.7"\n')
-        self.assertEqual(self.r.version_on_disk(pkg), "9.8.7")
+        self.assertEqual(self.r.version_on_disk(pkg), "9.8.7")             # upstream's alone: no own.py
+        with open(os.path.join(pkg, "own.py"), "w", encoding="utf-8") as f:
+            f.write("VERSION = '0.4.2'\n")
+        self.assertEqual(self.r.version_on_disk(pkg), "9.8.7+0.4.2")
         self.assertIsNone(self.r.version_on_disk(os.path.join(pkg, "gone")))
-        from xifedit import __version__
-        self.assertEqual(self.r.version_on_disk(os.path.join(ROOT, "xifedit")), __version__)
+        from xifedit import own
+        self.assertEqual(self.r.version_on_disk(os.path.join(ROOT, "xifedit")), own.FULL)
 
 
 class ItemTypeTests(unittest.TestCase):

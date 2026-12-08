@@ -13,7 +13,7 @@ import sys
 import threading
 import traceback
 
-from . import __author__, __version__, appsettings
+from . import appsettings, own
 from .appsettings import APP_DIR
 from .db import EditorError, load_config
 from .server import make_server
@@ -164,7 +164,7 @@ class App:
 
     def run(self):
         import webview
-        title = f"{APP_NAME} {__version__} — by {__author__}"
+        title = f"{APP_NAME} {own.LABEL}"
         error = self.open(self.kit) if self.kit else (
             f"{self.given} is not an XI Forever Offline folder: {kit_problem(self.given)}." if self.given
             else "I couldn't find it by myself.")

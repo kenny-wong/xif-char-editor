@@ -10,55 +10,9 @@ It only edits characters in a database on your own PC. It can't be used on chara
 
 It also comes as a window **inside the game**: an Ashita add-on that edits your character while you play. The app installs it with one button: see [In the game](#in-the-game).
 
+**This copy:** v2.0.6 by NaturalGhast + v0.11.0 by Kenny Wong. See [Kenny Wong's changes](#kenny-wongs-changes).
+
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
-
-**New in 2.10.0**
-- **Japanese now means Japanese game names, with English menus.** The **日本語** setting keeps every game name Japanese, read from your FFXI client: jobs, items, spells, key items, titles, quests, missions, merits, places, bags, skills, crafts and the auction house's categories. Buttons, tabs, hints and messages stay in English (for example "Spell 'ケアル' learned."). The in-game window does the same. Item search still finds Japanese names in hiragana or katakana.
-
-**New in 2.9.0**
-- **Move items between bags by dragging.** The Bags tab shows two bags side by side (the Inventory and the Mog Safe at first; the right one has its own bag menu, a tab click changes the left one). Drag an item onto the other bag, or onto any bag's tab at the top, and it moves to that bag's first free slot, as in the game's own menu. Drag one of several picked items and they all go. **Move picked to…** does the same from the keyboard. Equipped items stay put. With the world stopped the move is written at once (no Apply, no backup: nothing is taken away, and dragging it back undoes it). While you play it happens in the game at once, from anywhere, the Mog Safe and Locker too: this needs the in-game editor's server half 2.9.0 (**Restart map server** on the bar at the top) and a map server that offers `XifoMoveItem` to Lua; without it, STOP the world and move items then. **Two bags side by side** turns the second bag off. Dragging a box over items still picks them.
-
-**New in 2.8.0**
-- **Click an item to keep its window open.** The item window stays where it is (pointing at other items leaves it alone), shows every use, and its names are links: the item, the NMs, quests, missions, battlefields and NPCs open their wiki page in your browser (BG Wiki; on the Japanese page, Japanese names go to FF11用語辞典). ×, Esc or a click elsewhere closes it; clicking the item again does too. On the Bags tab a plain click no longer picks: tick the item's box, Ctrl+click it, Shift+click, drag a box or use Space to pick.
-
-**New in 2.7.0**
-- **What each item is for.** The item window (point at an item on the Bags tab or in the item browser) has a **Used for** list, read from your world's own scripts and database: the ??? it is traded to for an NM and which NM appears ("Pops Deviator at ??? (Promyvion-Vahzl)"), the battlefields it opens (orbs, chips), the quests and missions that take it, the crafts it goes into (each craft's level range, how many recipes and a few of what it makes), what desynthesis gives, crystals, the guild that takes it for guild points (from which rank, how many points), and other NPCs that take it in a trade (seals at Shami, a pickaxe at mining points, thief's tools at chests). Only real trades count: an item a script merely gives as a reward isn't listed. NM and NPC names are in English on the Japanese page.
-
-**New in 2.6.0**
-- **Picking on the Bags tab:** drag a box over items to pick them (start on a picked item to unpick); a box on each group's header picks the whole group; the keyboard moves through the bag (Up/Down down the list, Left/Right across the columns), Space picks, Shift+arrow picks on the way, Ctrl+A picks the bag, Esc clears, Delete removes the picked items. The item window follows the keyboard too.
-- The remove buttons are bigger and right above the items: a row with **All**, the count, **Remove N picked** and **Clear**; each item's own remove button is bigger.
-
-**New in 2.5.3**
-- Fixed: with several stacks of one item, removing one in the game could take from another stack of it (the server's `delItem` takes from the first stack it finds), and removing the next one then failed. Removals now take the stack in the slot you picked (`delItemAt`). Needs the server half 2.5.3 in the world: **Restart map server** on the bar (between games), or STOP and PLAY.
-
-**New in 2.5.2**
-- The Bags tab no longer leaves a scroll bar: the help moved into a **?** beside the sort buttons, the header stays on one line, the tab list is more compact on short windows, and the tiles fit the room really left (up to 64 px tall on big screens). While the world runs the tab looks again every 15 seconds, so it switches to removing at once as soon as the world is ready. The restart bar follows the page's language.
-
-**New in 2.5.1**
-- Fixed: removing an item from the bags in the game (the in-game editor, and the Bags tab while you play) was always refused as "no longer in that slot", and shrinking a bag could say slots were full. The server half read the main hand's gear instead of the bag's slot. Needs the server half 2.5.1 in the world: **Restart map server** on the bar at the top (between games), or STOP and PLAY.
-
-**New in 2.5.0**
-- **Restart buttons when something runs old code.** A bar at the top offers **Restart editor** when the editor's files on this PC are newer than the copy running (it starts again on them in a few seconds and the page reloads; pending changes stay), and **Restart map server** when the world runs an older server half of the in-game editor than this editor carries (it puts the new one in, then asks the XI Forever launcher to restart the map server, the way the World monitor's Server tab does). The launcher restarts it between games only: while you're in the game, quit first (the map server stays up), or STOP and PLAY. **Later** hides a bar until the page is opened again.
-- **Bigger tiles on bigger screens.** The Bags tab picks the largest tiles (and text and icons) that still show every item of the bag on one screen.
-- **Grouped by the sort.** Sorted by type, the bag is grouped by the auction house's top menus (Weapons, Armor, Materials…) with each item's own menu, level and jobs; by time got, by day (Today, Yesterday, a date, Before tracking); by level, in steps of ten. Click a group's header to pick the whole group.
-
-**New in 2.4.0**
-- **Bags is its own tab**, one bag at a time, with every item of the bag on one screen (up to 80): compact tiles, as many columns as the window needs. The Pending changes column steps aside on this tab while nothing is queued.
-- **Remove items while you play.** With the world running and the character logged in, removals happen in the game at once (within about 3 seconds), after a yes and a backup. This needs the in-game editor's server half 2.4.0 (In-game add-on tab › Update, then STOP and PLAY the world once). The server takes the request from the editor through a file in its own `log` folder and removes the item the same way the in-game editor does, with the same checks (equipped items are refused). With the world stopped, removals queue up as before. While playing, the tab refreshes every 15 seconds.
-
-**New in 2.3.0**
-- **Bags show items the way the game does.** Each item has its icon from the game, and pointing at an item shows what the game's item window shows: slot, races, its text (stats for gear), level and jobs, plus where it is and whether it's equipped.
-- **Pick several items and remove them together.** Click items (Shift+click picks every item in between), or tick **all** for a bag, then **Remove picked**.
-- **Sort the bags** by bag order, name, when the item was got, type (the auction house's categories), level or quantity. Click again to reverse.
-- **When you got each item.** The world doesn't record it, so the editor watches the players' bags once a minute while it runs and notes when each new item turns up (it follows items moved to another slot or bag). Items that were already there when it started watching say "before tracking".
-- Fixed: some gear had a blank Japanese name (Fighter's Torque, Onion Cap…).
-- Fixed: a second copy of the editor no longer shares port 8770 with the first; it says the port is in use.
-
-**New in 2.2.0**
-- **The in-game editor in Japanese too.** `/xifedit lang ja` or the 日本語 button in its window; it starts in the language you chose in the app. Game names come from your client, and the window uses a Japanese font from Windows (Meiryo, Yu Gothic or MS Gothic). See [In the game](ingame/README.md#japanese).
-
-**New in 2.1.0**
-- **Japanese (日本語).** Switch the whole editor to Japanese with the buttons at the top. Game names (jobs, items, spells, key items, titles, quests, missions, merits, places) are the Japanese game's own, read from your FFXI client; quests and key items also show the client's Japanese summary when you point at them. Item search finds Japanese names in hiragana or katakana. See [日本語版](README.ja.md).
 
 **New in 2.0.6:** the Feature Unlocks tab has an **Assaults cleared** list: all 52 assaults by area, ticked as cleared as finishing them does, without touching the orders you hold. The in-game window clears them too, one at a time or a whole area at once; taking one back stays the desktop app's. Update the add-on on the app's In-game add-on tab, then restart the world.
 
@@ -100,6 +54,62 @@ From 1.4.0 on, the editor updates itself. When it opens, it asks GitHub for its 
 5. Press **Apply**. The editor first saves a backup of the character, then writes everything in one go.
 
 To undo, restore a backup from the **Backups** tab, or from the launcher's Co-op page › Restore. Backups go to the `backups` folder of your XI: Forever Offline folder, in the launcher's own format. The launcher's backups leave out the delivery box, so when a change touches it, the editor also saves the box in a `.delivery.json` file beside the backup. Restoring from the editor's Backups tab puts the box back too; the launcher's Restore doesn't.
+
+## Kenny Wong's changes
+
+This copy is NaturalGhast's editor plus Kenny Wong's own changes, shown as **v2.0.6 by NaturalGhast + v0.11.0 by Kenny Wong** (on the page, in the window title and in the in-game window). Upstream's version stays as upstream writes it; the own changes count on their own line, 0.x.y, kept in `xifedit/own.py` and as `OWN_VERSION` in the two Lua halves. They were numbered 2.1.0 to 2.10.0 before, so 2.N.x then is 0.N.x now. Upstream's releases come in by merging them with git: the update bar never installs upstream's download over this copy.
+
+**v0.11.0**
+- **Upstream's 2.0.1 to 2.0.6 merged in:** assaults cleared, `query fame` in every area, mission jumps that hand out the missions' key items, a world whose co-op was never switched on counts as private, the world folder found through `server_dir`, loading time limits and `editor.log`, runic portals also called staging points. Their notes are at the top of this page.
+- **Own version line:** the version reads "v2.0.6 by NaturalGhast + v0.11.0 by Kenny Wong". The editor, the two Lua halves and the world's heartbeat compare both parts ("2.0.6+0.11.0"), so either one changing asks for an update or a restart. A server half from before the split that says 2.9.0 counts as 0.9.0 (moving items needs 0.9.0 or later).
+
+**v0.10.0**
+- **Japanese now means Japanese game names, with English menus.** The **日本語** setting keeps every game name Japanese, read from your FFXI client: jobs, items, spells, key items, titles, quests, missions, merits, places, bags, skills, crafts and the auction house's categories. Buttons, tabs, hints and messages stay in English (for example "Spell 'ケアル' learned."). The in-game window does the same. Item search still finds Japanese names in hiragana or katakana.
+
+**v0.9.0**
+- **Move items between bags by dragging.** The Bags tab shows two bags side by side (the Inventory and the Mog Safe at first; the right one has its own bag menu, a tab click changes the left one). Drag an item onto the other bag, or onto any bag's tab at the top, and it moves to that bag's first free slot, as in the game's own menu. Drag one of several picked items and they all go. **Move picked to…** does the same from the keyboard. Equipped items stay put. With the world stopped the move is written at once (no Apply, no backup: nothing is taken away, and dragging it back undoes it). While you play it happens in the game at once, from anywhere, the Mog Safe and Locker too: this needs the in-game editor's server half 0.9.0 or later (**Restart map server** on the bar at the top) and a map server that offers `XifoMoveItem` to Lua; without it, STOP the world and move items then. **Two bags side by side** turns the second bag off. Dragging a box over items still picks them.
+
+**v0.8.0**
+- **Click an item to keep its window open.** The item window stays where it is (pointing at other items leaves it alone), shows every use, and its names are links: the item, the NMs, quests, missions, battlefields and NPCs open their wiki page in your browser (BG Wiki; on the Japanese page, Japanese names go to FF11用語辞典). ×, Esc or a click elsewhere closes it; clicking the item again does too. On the Bags tab a plain click no longer picks: tick the item's box, Ctrl+click it, Shift+click, drag a box or use Space to pick.
+
+**v0.7.0**
+- **What each item is for.** The item window (point at an item on the Bags tab or in the item browser) has a **Used for** list, read from your world's own scripts and database: the ??? it is traded to for an NM and which NM appears ("Pops Deviator at ??? (Promyvion-Vahzl)"), the battlefields it opens (orbs, chips), the quests and missions that take it, the crafts it goes into (each craft's level range, how many recipes and a few of what it makes), what desynthesis gives, crystals, the guild that takes it for guild points (from which rank, how many points), and other NPCs that take it in a trade (seals at Shami, a pickaxe at mining points, thief's tools at chests). Only real trades count: an item a script merely gives as a reward isn't listed. NM and NPC names are in English on the Japanese page.
+
+**v0.6.0**
+- **Picking on the Bags tab:** drag a box over items to pick them (start on a picked item to unpick); a box on each group's header picks the whole group; the keyboard moves through the bag (Up/Down down the list, Left/Right across the columns), Space picks, Shift+arrow picks on the way, Ctrl+A picks the bag, Esc clears, Delete removes the picked items. The item window follows the keyboard too.
+- The remove buttons are bigger and right above the items: a row with **All**, the count, **Remove N picked** and **Clear**; each item's own remove button is bigger.
+
+**v0.5.3**
+- Fixed: with several stacks of one item, removing one in the game could take from another stack of it (the server's `delItem` takes from the first stack it finds), and removing the next one then failed. Removals now take the stack in the slot you picked (`delItemAt`). Needs the server half 0.5.3 in the world: **Restart map server** on the bar (between games), or STOP and PLAY.
+
+**v0.5.2**
+- The Bags tab no longer leaves a scroll bar: the help moved into a **?** beside the sort buttons, the header stays on one line, the tab list is more compact on short windows, and the tiles fit the room really left (up to 64 px tall on big screens). While the world runs the tab looks again every 15 seconds, so it switches to removing at once as soon as the world is ready. The restart bar follows the page's language.
+
+**v0.5.1**
+- Fixed: removing an item from the bags in the game (the in-game editor, and the Bags tab while you play) was always refused as "no longer in that slot", and shrinking a bag could say slots were full. The server half read the main hand's gear instead of the bag's slot. Needs the server half 0.5.1 in the world: **Restart map server** on the bar at the top (between games), or STOP and PLAY.
+
+**v0.5.0**
+- **Restart buttons when something runs old code.** A bar at the top offers **Restart editor** when the editor's files on this PC are newer than the copy running (it starts again on them in a few seconds and the page reloads; pending changes stay), and **Restart map server** when the world runs an older server half of the in-game editor than this editor carries (it puts the new one in, then asks the XI Forever launcher to restart the map server, the way the World monitor's Server tab does). The launcher restarts it between games only: while you're in the game, quit first (the map server stays up), or STOP and PLAY. **Later** hides a bar until the page is opened again.
+- **Bigger tiles on bigger screens.** The Bags tab picks the largest tiles (and text and icons) that still show every item of the bag on one screen.
+- **Grouped by the sort.** Sorted by type, the bag is grouped by the auction house's top menus (Weapons, Armor, Materials…) with each item's own menu, level and jobs; by time got, by day (Today, Yesterday, a date, Before tracking); by level, in steps of ten. Click a group's header to pick the whole group.
+
+**v0.4.0**
+- **Bags is its own tab**, one bag at a time, with every item of the bag on one screen (up to 80): compact tiles, as many columns as the window needs. The Pending changes column steps aside on this tab while nothing is queued.
+- **Remove items while you play.** With the world running and the character logged in, removals happen in the game at once (within about 3 seconds), after a yes and a backup. This needs the in-game editor's server half 0.4.0 (In-game add-on tab › Update, then STOP and PLAY the world once). The server takes the request from the editor through a file in its own `log` folder and removes the item the same way the in-game editor does, with the same checks (equipped items are refused). With the world stopped, removals queue up as before. While playing, the tab refreshes every 15 seconds.
+
+**v0.3.0**
+- **Bags show items the way the game does.** Each item has its icon from the game, and pointing at an item shows what the game's item window shows: slot, races, its text (stats for gear), level and jobs, plus where it is and whether it's equipped.
+- **Pick several items and remove them together.** Click items (Shift+click picks every item in between), or tick **all** for a bag, then **Remove picked**.
+- **Sort the bags** by bag order, name, when the item was got, type (the auction house's categories), level or quantity. Click again to reverse.
+- **When you got each item.** The world doesn't record it, so the editor watches the players' bags once a minute while it runs and notes when each new item turns up (it follows items moved to another slot or bag). Items that were already there when it started watching say "before tracking".
+- Fixed: some gear had a blank Japanese name (Fighter's Torque, Onion Cap…).
+- Fixed: a second copy of the editor no longer shares port 8770 with the first; it says the port is in use.
+
+**v0.2.0**
+- **The in-game editor in Japanese too.** `/xifedit lang ja` or the 日本語 button in its window; it starts in the language you chose in the app. Game names come from your client, and the window uses a Japanese font from Windows (Meiryo, Yu Gothic or MS Gothic). See [In the game](ingame/README.md#japanese).
+
+**v0.1.0**
+- **Japanese (日本語).** Switch the whole editor to Japanese with the buttons at the top. Game names (jobs, items, spells, key items, titles, quests, missions, merits, places) are the Japanese game's own, read from your FFXI client; quests and key items also show the client's Japanese summary when you point at them. Item search finds Japanese names in hiragana or katakana. See [日本語版](README.ja.md).
 
 ## Language
 
@@ -282,6 +292,7 @@ The in-game editor's tests need no database: they run its Lua files in LuaJIT th
 - `xifedit\db.py`: the database login (from the launcher's `config.json`), safety checks, starting and stopping the database, backups (with the launcher's own code).
 - `xifedit\service.py`, `xifedit\server.py`, `xifedit\static\`: the page and its JSON API. Requests that change things need the page's own token.
 - `xifedit\i18n.py`: the language of game names. The editor's own wording is English; on the Japanese setting the game's names come from `xifedit\clientnames.py`, which reads the client's string tables (`d_msg`) and item files, and a few fixed lists of game terms (bags, nations, skills, crafts, the auction house's categories) are in `i18n.py`.
+- `xifedit\own.py`: this copy's own version line (0.x.y by Kenny Wong) on top of upstream's `__version__`; the two Lua halves carry it as `OWN_VERSION`.
 - `xifedit\restarts.py`: the Restart editor / Restart map server bar (asks the launcher through its `logs` folder).
 - `xifedit\live.py`: removals and moves while the world runs, handed to the in-game editor's server half through files in the server's `log` folder.
 - `xifedit\itemart.py`: item icons and the item window's text, read from the client's item files.

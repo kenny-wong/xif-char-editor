@@ -16,7 +16,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import __author__, __version__, appsettings
+from . import __author__, __version__, appsettings, own
 from .character import EditError
 from .db import DEFAULT_KIT, EditorError
 from .service import Service
@@ -61,7 +61,7 @@ def make_handler(service, token, port, updater=None):
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             if url.path in ("/", "/index.html"):
                 with open(os.path.join(STATIC, "index.html"), "r", encoding="utf-8") as handle:
-                    page = handle.read().replace("__TOKEN__", token).replace("__AUTHOR__", __author__).replace("__VERSION__", __version__)
+                    page = handle.read().replace("__TOKEN__", token).replace("__VERSION_LABEL__", own.LABEL).replace("__AUTHOR__", __author__).replace("__VERSION__", __version__)
                 return self._send(200, page.encode("utf-8"), TYPES[".html"])
             if url.path.startswith("/faces/"):          # the kit's character creation portraits (assets\faces)
                 name = url.path[len("/faces/"):]

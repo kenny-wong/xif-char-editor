@@ -24,6 +24,9 @@ local m = {} -- (a plain table: this file overrides nothing)
 local VERSION = '2.0.6'
 local PREFIX = 'xifedit:'
 local COOP_CONFIG = 'modules/custom/lua/coop_config.lua'     -- written by the launcher at every PLAY
+-- this copy's own version line on top of upstream's VERSION (xifedit/own.py): hello and the heartbeat say both
+local OWN_VERSION = '0.11.0'
+local FULL_VERSION = VERSION .. '+' .. OWN_VERSION
 
 local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG',
                'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
@@ -966,7 +969,7 @@ function edits.remove(player, bag, slot, id)
 end
 
 
--- "move <bag> <slot> <id> <to bag>": the whole stack in that slot to the first free slot of another bag (2.9.0, the
+-- "move <bag> <slot> <id> <to bag>": the whole stack in that slot to the first free slot of another bag (own 0.9.0, the
 -- desktop app's Bags tab, by dragging). The server's Lua can't move an item between bags itself: this needs a map
 -- server that offers XifoMoveItem to Lua, which moves it as the game's own item menu does, from any zone (the Mog
 -- Safe and Locker too: a single-player world).
@@ -3490,7 +3493,7 @@ command.onTrigger = function(player, ...)
     end
 
     if action == 'hello' then
-        line(player, 'hello|' .. VERSION .. '|private')
+        line(player, 'hello|' .. FULL_VERSION .. '|private')
     elseif action == 'lang' then
         -- "lang ja|en": this player's language from now on (anything else is English)
         cur = string.lower(words[2] or '') == 'ja' and 'ja' or 'en'
@@ -3545,7 +3548,7 @@ xi.module.registerCommand('xifedit', command)
 -- write over the edit. For a character who is logged in, it hands the change to this module instead, through files in
 -- the server's log folder (a folder only this PC can write to):
 --   log/xifedit-live-in.txt   the app's requests, one per line: <request id> <charid> <en|ja> remove <bag> <slot> <item>
---                             or ... move <bag> <slot> <item> <to bag> (2.9.0)
+--                             or ... move <bag> <slot> <item> <to bag> (own 0.9.0)
 --   log/xifedit-live-out.txt  the answers, added at the end: <request id>|ok|<text>, |error|<text> or |offline|<text>
 -- At every time server tick (2.4 s) the requests are read, the file is deleted, and each request goes through the same
 -- edit and the same refusals as the add-on's "!xifedit remove". Each tick also writes log/xifedit-live.txt,
@@ -3558,7 +3561,7 @@ local function liveTick(open, remove, find)
     open, remove, find = open or io.open, remove or os.remove, find or GetPlayerByID
     local beat = open(LIVE.alive, 'w')
     if beat then
-        beat:write(string.format('%s %d', VERSION, os.time()))
+        beat:write(string.format('%s %d', FULL_VERSION, os.time()))
         beat:close()
     end
 

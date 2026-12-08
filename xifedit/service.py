@@ -6,8 +6,7 @@ import struct
 import threading
 import time
 
-from . import __version__, appsettings, clientnames, i18n, ingame, itemart, itemtimes, itemuses, live, restarts
-from .update import version_tuple
+from . import appsettings, clientnames, i18n, ingame, itemart, itemtimes, itemuses, live, own, restarts
 from . import gamedata as G
 from . import rules as R
 from .character import (Catalog, Character, Editor, EditError, EQUIP_SLOTS_JA, face_label, item_type, jobs_text,
@@ -98,7 +97,7 @@ class Service:
         """{"editor": {running, on_disk, newer, can_restart}, "world": {...}}: the editor's own version against the one on
         disk, and the map server's server half against the one this editor carries."""
         on_disk = restarts.version_on_disk(os.path.dirname(os.path.abspath(__file__)))
-        editor = {"running": __version__, "on_disk": on_disk, "newer": bool(on_disk) and on_disk != __version__,
+        editor = {"running": own.FULL, "on_disk": on_disk, "newer": bool(on_disk) and on_disk != own.FULL,
                   "can_restart": self.restart_hook is not None}
         running_map = map_server_running()
         ig = self.addon.status(running_map)
@@ -162,7 +161,7 @@ class Service:
         if version is None:
             return {"mode": "noaddon", "why": (
                 "The world is running. To remove or move items while you play, the world needs the in-game editor's server half, "
-                "2.9.0 or later: install or update it on the In-game add-on tab, then STOP and PLAY the world. "
+                "own version 0.9.0 or later: install or update it on the In-game add-on tab, then STOP and PLAY the world. "
                 "Or STOP the world and apply the changes as usual.")}
         if not online:
             return {"mode": "offline", "why": (
@@ -195,7 +194,7 @@ class Service:
 
     def move_items(self, charid, items, to):
         """Moves items ([{bag, slot, item}]) to another bag at once (the Bags tab, by dragging): with the world stopped,
-        straight into the database; while the character plays, through the world's server half (2.9.0 and the map
+        straight into the database; while the character plays, through the world's server half (own 0.9.0 and the map
         server's XifoMoveItem). No backup and no question: a move takes nothing away and can be dragged back.
         Returns {"results": [{bag, slot, item, kind, text}], "live": bool}."""
         picked = [(int(i["bag"]), int(i["slot"]), int(i["item"])) for i in (items or [])][:400]
@@ -210,9 +209,9 @@ class Service:
                     return {"live": False, "results": self._move_stopped(conn, int(charid), picked, to)}
                 if state["mode"] != "live":
                     raise EditorError(state.get("why") or "")
-                if version_tuple(state.get("version") or "") < (2, 9, 0):
+                if own.own_part(state.get("version")) < (0, 9, 0):
                     raise EditorError(f"The world runs the in-game editor's server half {state.get('version')}, which can't "
-                                      "move items: moving needs 2.9.0. Press Restart map server on the bar at the top "
+                                      "move items: moving needs own version 0.9.0 or later. Press Restart map server on the bar at the top "
                                       "(between games), or STOP and PLAY.")
             finally:
                 conn.close()

@@ -1,4 +1,4 @@
-"""Changes made at once in the running world, for a character who is logged in (removals; moves since 2.9.0).
+"""Changes made at once in the running world, for a character who is logged in (removals; moves since own 0.9.0).
 
 While the world runs the editor writes no character to the database: the server keeps logged-in characters in memory
 and would write over the edit. The in-game editor's server half (ingame/server/xifedit.lua, 2.4.0 and later) can make

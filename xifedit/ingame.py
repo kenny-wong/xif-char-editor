@@ -15,11 +15,13 @@ import shutil
 import sys
 
 from .db import EditorError
+from .own import full
 
 NAME = "xifedit"
 AUTOLOAD = f"/addon load {NAME}"
 SERVER_VERSION = re.compile(r"^local VERSION\s*=\s*'([^']+)'", re.M)
 ADDON_VERSION = re.compile(r"^addon\.version\s*=\s*'([^']+)'", re.M)
+OWN_VERSION = re.compile(r"^local OWN_VERSION\s*=\s*'([^']+)'", re.M)       # own.py's number, in both halves
 LOAD_LINE = re.compile(r"^\s*/addon\s+load\s+(\S+)\s*$", re.I)
 BOOT_INIS = ("xiforever.ini", "phoenixsolo.ini")          # the launcher's boot file (older installs: phoenixsolo)
 SCRIPTS = ("xiforever.txt", "phoenixsolo.txt")             # the script it owns
@@ -42,7 +44,10 @@ def _read(path):
 def _version(path, rx):
     text = _read(path)
     m = rx.search(text) if text else None
-    return m.group(1) if m else None
+    if not m:
+        return None
+    o = OWN_VERSION.search(text)
+    return full(m.group(1), o.group(1) if o else None)
 
 
 class Install:

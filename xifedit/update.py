@@ -18,14 +18,14 @@ import threading
 import urllib.request
 import zipfile
 
-from . import __version__
+from . import __version__, own
 
 REPO = "NaturalGhast/xif-char-editor"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 DOWNLOADS = f"https://github.com/{REPO}/releases/download/"
 ASSET = re.compile(r"^XIForeverCharEditor-(\d+)\.(\d+)\.(\d+)\.zip$")
 EXE = "XIForeverCharEditor.exe"
-AGENT = f"XIForeverCharEditor/{__version__}"
+AGENT = f"XIForeverCharEditor/{own.FULL}"
 
 HELPER = r"""param([int]$AppPid, [string]$From, [string]$To, [string]$Log, [string]$Temp)
 function Say($t) { Add-Content -LiteralPath $Log -Value ("{0:s} {1}" -f (Get-Date), $t) -Encoding UTF8 }
@@ -141,7 +141,10 @@ class Updater:
         if out["newer"]:
             out["size"] = int(rel["asset"].get("size") or 0)
             why = None
-            if not packaged():
+            if own.VERSION:      # upstream's zip would drop this copy's own changes: they come in by merging upstream
+                why = (f"This copy carries {own.AUTHOR}'s own changes (v{own.VERSION}): it takes upstream's "
+                       f"v{latest} by merging it with git, not from the download.")
+            elif not packaged():
                 why = "This copy runs from the source: update it with git pull, or download the release."
             elif not _writable(app_dir()):
                 why = f"The editor's folder ({app_dir()}) can't be written to: download the release and unzip it yourself."

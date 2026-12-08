@@ -664,7 +664,7 @@ function sortBagItems(items) {
 }
 
 // The Bags tab shows a bag with every item of it on one screen (a bag holds at most 80): small tiles in columns. Since
-// 2.9.0 two bags side by side (the Inventory and the Mog Safe, at first): drag a tile onto the other bag, or onto any
+// (own 0.9.0) two bags side by side (the Inventory and the Mog Safe, at first): drag a tile onto the other bag, or onto any
 // bag's tab, to move it there (picked items go together). "Side by side" turns the second bag off.
 const bagById = (s, id) => s.bags.find((b) => b.id === id);
 function shownBags(s) {
@@ -799,7 +799,7 @@ async function removeFromBags(picks) {
   await loadState();
 }
 
-// Moving (2.9.0): at once, with the world stopped (straight into the database) or while playing (in the game, through
+// Moving (own 0.9.0): at once, with the world stopped (straight into the database) or while playing (in the game, through
 // the world's server half). No question and no backup: a move takes nothing away, and dragging it back undoes it. The
 // tiles go to the other bag straight away, marked as moving, until the editor or the world answers.
 async function moveItems(picks, to) {
