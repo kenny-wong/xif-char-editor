@@ -2141,7 +2141,18 @@ document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => showT
 document.querySelectorAll("#langPick [data-lang]").forEach((b) => b.onclick = () => setLang(b.dataset.lang));
 $("#applyBtn").onclick = apply;
 $("#clearBtn").onclick = () => { S.queue = []; S.bypass = []; queueChanged(); };
-setInterval(() => loadStatus().then(() => { if (S.queue.length) schedulePlan(); }).catch(() => {}), 15000);
+// (own 0.11.2) the database came back, or the world stopped (a server restart from elsewhere, STOP in the launcher):
+// the characters, or the open character, are read again as a page reload would, not only the status pills
+async function pollStatus() {
+  const was = S.status;
+  await loadStatus();
+  const st = S.status;
+  if (S.restartBusy || !was) { /* the restart bar reads them itself */ }
+  else if (!was.db_up && st.db_up) { await boot(); return; }
+  else if (was.map_running && !st.map_running && st.db_up && S.charid) await loadState();
+  if (S.queue.length) schedulePlan();
+}
+setInterval(() => pollStatus().catch(() => {}), 15000);
 boot().then(checkRestarts);              // (after the status: the bar is written in the page's language)
 checkUpdate();
 setInterval(checkRestarts, 30000);

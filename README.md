@@ -10,7 +10,7 @@ It only edits characters in a database on your own PC. It can't be used on chara
 
 It also comes as a window **inside the game**: an Ashita add-on that edits your character while you play. The app installs it with one button: see [In the game](#in-the-game).
 
-**This copy:** v2.0.6 by NaturalGhast + v0.11.1 by Kenny Wong. See [Kenny Wong's changes](#kenny-wongs-changes).
+**This copy:** v2.0.6 by NaturalGhast + v0.11.2 by Kenny Wong. See [Kenny Wong's changes](#kenny-wongs-changes).
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
 
@@ -57,7 +57,10 @@ To undo, restore a backup from the **Backups** tab, or from the launcher's Co-op
 
 ## Kenny Wong's changes
 
-This copy is NaturalGhast's editor plus Kenny Wong's own changes, shown as **v2.0.6 by NaturalGhast + v0.11.1 by Kenny Wong** (on the page, in the window title and in the in-game window). Upstream's version stays as upstream writes it; the own changes count on their own line, 0.x.y, kept in `xifedit/own.py` and as `OWN_VERSION` in the two Lua halves. They were numbered 2.1.0 to 2.10.0 before, so 2.N.x then is 0.N.x now. Upstream's releases come in by merging them with git: the update bar never installs upstream's download over this copy.
+This copy is NaturalGhast's editor plus Kenny Wong's own changes, shown as **v2.0.6 by NaturalGhast + v0.11.2 by Kenny Wong** (on the page, in the window title and in the in-game window). Upstream's version stays as upstream writes it; the own changes count on their own line, 0.x.y, kept in `xifedit/own.py` and as `OWN_VERSION` in the two Lua halves. They were numbered 2.1.0 to 2.10.0 before, so 2.N.x then is 0.N.x now. Upstream's releases come in by merging them with git: the update bar never installs upstream's download over this copy.
+
+**v0.11.2**
+- The page reads the characters again by itself when the database comes back or the world stops (for example after a server restart elsewhere), instead of only updating the status line until you reload.
 
 **v0.11.1**
 - The tests find a real server folder only through `XIF_SERVER`; a code comment names no particular server.
