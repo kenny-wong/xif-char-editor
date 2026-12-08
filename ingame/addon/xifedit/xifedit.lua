@@ -20,7 +20,7 @@ local imgui = require('imgui');
 local ffi = require('ffi');
 
 -- this copy's own version line on top of upstream's addon.version (xifedit/own.py); the server half says both
-local OWN_VERSION = '0.11.0';
+local OWN_VERSION = '0.11.1';
 local FULL_VERSION = addon.version .. '+' .. OWN_VERSION;
 
 ffi.cdef[[

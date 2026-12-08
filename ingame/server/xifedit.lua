@@ -25,7 +25,7 @@ local VERSION = '2.0.6'
 local PREFIX = 'xifedit:'
 local COOP_CONFIG = 'modules/custom/lua/coop_config.lua'     -- written by the launcher at every PLAY
 -- this copy's own version line on top of upstream's VERSION (xifedit/own.py): hello and the heartbeat say both
-local OWN_VERSION = '0.11.0'
+local OWN_VERSION = '0.11.1'
 local FULL_VERSION = VERSION .. '+' .. OWN_VERSION
 
 local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG',
