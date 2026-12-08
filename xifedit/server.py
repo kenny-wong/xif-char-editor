@@ -16,7 +16,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import __author__, __version__, appsettings, i18n
+from . import __author__, __version__, appsettings
 from .character import EditError
 from .db import DEFAULT_KIT, EditorError
 from .service import Service
@@ -189,8 +189,7 @@ def main(argv=None):
             if time.time() < end:
                 time.sleep(0.3)
                 continue
-            print(i18n.L(f"Port {args.port} is in use (is the editor already running?): {e}",
-                         f"ポート {args.port} は使用中です（エディターがすでに起動していませんか？）：{e}"))
+            print(f"Port {args.port} is in use (is the editor already running?): {e}")
             return 3
     restart = threading.Event()
 

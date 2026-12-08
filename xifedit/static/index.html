@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-ja="XI Forever – キャラクターエディター">XI Forever – Character Editor</title>
+<title>XI Forever – Character Editor</title>
 <link rel="stylesheet" href="/static/style.css">
 <script>window.EDITOR_TOKEN = "__TOKEN__";</script>
 </head>
 <body>
 <header>
-  <div class="brand">XI Forever <span data-ja="キャラクターエディター">Character Editor</span> <small class="by">v__VERSION__ · by __AUTHOR__</small></div>
+  <div class="brand">XI Forever <span>Character Editor</span> <small class="by">v__VERSION__ · by __AUTHOR__</small></div>
   <div id="status" class="status"></div>
-  <label class="charpick"><span data-ja="キャラクター">Character</span>
+  <label class="charpick">Character
     <select id="charSelect"></select>
   </label>
   <div id="langPick" class="langpick" role="group" aria-label="Language">
@@ -25,38 +25,38 @@
 
 <main>
   <nav id="tabs">
-    <button data-tab="identity" class="active" data-ja="基本情報">Identity</button>
-    <button data-tab="jobs" data-ja="ジョブ">Jobs</button>
-    <button data-tab="features" data-ja="各種解放">Feature Unlocks</button>
-    <button data-tab="spells" data-ja="魔法">Spells</button>
-    <button data-tab="skills" data-ja="スキル">Skills</button>
-    <button data-tab="missions" data-ja="ミッション">Missions</button>
-    <button data-tab="merits" data-ja="メリットポイント">Merits</button>
-    <button data-tab="items" data-ja="アイテム・ポイント">Items &amp; Points</button>
-    <button data-tab="bags" data-ja="収納">Bags</button>
-    <button data-tab="fame" data-ja="名声">Fame</button>
-    <button data-tab="quests" data-ja="クエスト">Quests</button>
-    <button data-tab="keyitems" data-ja="だいじなもの">Key Items</button>
-    <button data-tab="titles" data-ja="称号">Titles</button>
-    <button data-tab="backups" data-ja="バックアップ">Backups</button>
-    <button data-tab="ingame" data-ja="ゲーム内アドオン">In-game add-on</button>
+    <button data-tab="identity" class="active">Identity</button>
+    <button data-tab="jobs">Jobs</button>
+    <button data-tab="features">Feature Unlocks</button>
+    <button data-tab="spells">Spells</button>
+    <button data-tab="skills">Skills</button>
+    <button data-tab="missions">Missions</button>
+    <button data-tab="merits">Merits</button>
+    <button data-tab="items">Items &amp; Points</button>
+    <button data-tab="bags">Bags</button>
+    <button data-tab="fame">Fame</button>
+    <button data-tab="quests">Quests</button>
+    <button data-tab="keyitems">Key Items</button>
+    <button data-tab="titles">Titles</button>
+    <button data-tab="backups">Backups</button>
+    <button data-tab="ingame">In-game add-on</button>
   </nav>
 
-  <section id="panel"><p class="muted" data-ja="読み込み中…">Loading…</p></section>
+  <section id="panel"><p class="muted">Loading…</p></section>
 
   <aside id="pending">
-    <h2 data-ja="変更予定">Pending changes</h2>
+    <h2>Pending changes</h2>
     <ol id="queue"></ol>
-    <p id="queueEmpty" class="muted" data-ja="予定はまだありません。各タブで変更すると、ここに並びます。「書き込む」を押すまで何も書き込まれません。">Nothing queued. Changes you make in the tabs line up here; nothing is written until you press Apply.</p>
-    <p class="muted small qhelp" data-ja="それぞれの変更に、何が起きるかを表示します。上から順に書き込みます。先に別の変更が必要なもの（たとえばエクストラジョブの前に、ほかのジョブをレベル30にする）は、自動でその下へ移動します。ゲームが確認する条件は、変更ごとに無視できます。無視した条件をサーバーがあとで確認することはありません。">Each change shows what it will do. Written top to bottom: a change that needs another one first
+    <p id="queueEmpty" class="muted">Nothing queued. Changes you make in the tabs line up here; nothing is written until you press Apply.</p>
+    <p class="muted small qhelp">Each change shows what it will do. Written top to bottom: a change that needs another one first
       (a job at 30 before an advanced job, say) moves below it by itself. A requirement the game checks can be bypassed
       change by change; the server never checks it again.</p>
-    <button id="bypassAll" class="bypass hidden" data-ja="表示中の条件をすべて無視">Bypass every requirement shown</button>
+    <button id="bypassAll" class="bypass hidden">Bypass every requirement shown</button>
     <div class="actions">
-      <button id="clearBtn" class="ghost" data-ja="クリア">Clear</button>
-      <button id="applyBtn" class="primary" disabled data-ja="書き込む">Apply</button>
+      <button id="clearBtn" class="ghost">Clear</button>
+      <button id="applyBtn" class="primary" disabled>Apply</button>
     </div>
-    <h3 data-ja="全体">Overall</h3>
+    <h3>Overall</h3>
     <div id="preview" class="preview muted">—</div>
   </aside>
 </main>
@@ -65,7 +65,7 @@
   <div class="modal-box">
     <p id="modalText"></p>
     <div class="actions">
-      <button id="modalNo" class="ghost" data-ja="キャンセル">Cancel</button>
+      <button id="modalNo" class="ghost">Cancel</button>
       <button id="modalYes" class="primary">OK</button>
     </div>
   </div>

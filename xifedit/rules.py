@@ -213,45 +213,50 @@ def job_short(job):
     return i18n.job_short(job, JOBS[job - 1]) if 1 <= job <= len(JOBS) else "-"
 
 
+def job_word(job):
+    """A job named inside a sentence: WAR in English, the full name (戦士) in Japanese."""
+    return job_name(job) if i18n.is_ja() else job_short(job)
+
+
 def container_name(loc):
     en = CONTAINERS[loc][0] if loc in CONTAINERS else "bag"
-    return i18n.L(en, i18n.CONTAINERS_JA.get(loc, en))
+    return i18n.game(en, i18n.CONTAINERS_JA.get(loc, en))
 
 
 def nation_name(nation):
     if not 0 <= nation < len(NATIONS):
-        return i18n.L("no nation", "所属国なし")
-    return i18n.L(NATIONS[nation], i18n.NATIONS_JA[nation])
+        return "no nation"
+    return i18n.game(NATIONS[nation], i18n.NATIONS_JA[nation])
 
 
 def quest_log_name(log):
     if not 0 <= log < QUEST_LOGS:
         return str(log)
-    return i18n.L(QUEST_LOG_NAMES[log], i18n.QUEST_LOGS_JA[log])
+    return i18n.game(QUEST_LOG_NAMES[log], i18n.QUEST_LOGS_JA[log])
 
 
 def craft_name(sid):
     en = dict(CRAFTS).get(sid, str(sid))
-    return i18n.L(en, i18n.CRAFTS_JA.get(sid, en))
+    return i18n.game(en, i18n.CRAFTS_JA.get(sid, en))
 
 
 def skill_name(key):
     en = next((n for _i, k, n in SKILLS if k == key), pretty(key))
-    return i18n.L(en, i18n.SKILLS_JA.get(key, en))
+    return i18n.game(en, i18n.SKILLS_JA.get(key, en))
 
 
 def point_name(column):
     en = next((p[1] for p in POINTS if p[0] == column), column)
-    return i18n.L(en, i18n.POINTS_JA.get(column, en))
+    return i18n.game(en, i18n.POINTS_JA.get(column, en))
 
 
 def point_group(group):
-    return i18n.L(group, i18n.POINT_GROUPS_JA.get(group, group))
+    return i18n.game(group, i18n.POINT_GROUPS_JA.get(group, group))
 
 
 def fame_area_name(key):
     en = next((n for k, n, _c in FAME_AREAS if k == key), key)
-    return i18n.L(en, i18n.FAME_AREAS_JA.get(key, en))
+    return i18n.game(en, i18n.FAME_AREAS_JA.get(key, en))
 
 
 def race_label(race):
@@ -260,12 +265,12 @@ def race_label(race):
 
 
 def size_name(size):
-    return i18n.L(SIZES[size], i18n.SIZES_JA[size]) if 0 <= size < len(SIZES) else str(size)
+    return i18n.game(SIZES[size], i18n.SIZES_JA[size]) if 0 <= size < len(SIZES) else str(size)
 
 
 def locker_access_name(access):
     en = LOCKER_ACCESS.get(access, str(access))
-    return i18n.L(en, i18n.LOCKER_ACCESS_JA.get(access, en))
+    return i18n.game(en, i18n.LOCKER_ACCESS_JA.get(access, en))
 
 
 def region_name(region):
@@ -521,7 +526,7 @@ class Rules:
 
     def mission_log_name(self, log):
         en = self.mission_logs.get(log, str(log))
-        return i18n.L(en, i18n.MISSION_LOGS_JA.get(log, en))
+        return i18n.game(en, i18n.MISSION_LOGS_JA.get(log, en))
 
     def mission_name(self, log, mission):
         """mission: one of self.missions[log] (its English name comes from the script's file name)."""
@@ -543,7 +548,7 @@ class Rules:
         return i18n.name("merits", category["id"] // 32, merit_category_name(category))
 
     def ki_category_name(self, en):
-        return i18n.L(en, i18n.KI_CATEGORIES_JA.get(en, en))
+        return i18n.game(en, i18n.KI_CATEGORIES_JA.get(en, en))
 
     # -- questions --
     def job_in_era(self, job):

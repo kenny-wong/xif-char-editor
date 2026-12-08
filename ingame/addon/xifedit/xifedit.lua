@@ -11,7 +11,7 @@ hosting co-op, it answers nothing but a refusal.
 ]]
 addon.name    = 'xifedit';
 addon.author  = 'NaturalGhast';
-addon.version = '2.9.0';
+addon.version = '2.10.0';
 addon.desc    = 'XI Forever Character Editor in the game: for your own offline world on this PC only.';
 addon.link    = 'https://github.com/NaturalGhast/xif-char-editor';
 
@@ -76,11 +76,11 @@ local S = {
 };
 
 -------------------------------------------------------------------------------- the two languages
--- English or Japanese: each text is written out in both where it is used, L(en, ja). The Japanese is written for
--- Japanese players in the game's own words (かばん, だいじなもの, サポートジョブ...), not word for word. Game names
--- (items, spells, key items, titles, quests, missions, zones) are never translated here: they come from the game on
--- this PC (below), and stay English when it has no Japanese name.
-local function L(en, ja)
+-- English or Japanese game names. The window's own words are English either way; in Japanese the game's names
+-- change: items, spells, key items, titles, quests, missions and zones come from the game on this PC (below), and stay
+-- English when it has no Japanese name, and the fixed game terms (bags, jobs, skills, crafts, nations...) are picked
+-- with G(en, ja).
+local function G(en, ja)
     if S.lang == 'ja' then return ja; end
     return en;
 end
@@ -162,8 +162,8 @@ function J.toChat(s)
     return J.convert(s, 65001, 932) or s;
 end
 
-function J.say(en, ja)
-    print(J.toChat(L(en, ja)));
+function J.say(text)
+    print(J.toChat(text));
 end
 
 -- A text from the game as UTF-8, trimmed: kept as it is when it already is UTF-8, else read as Shift JIS. Cached.
@@ -374,15 +374,11 @@ local function checkLocal()
     if host == nil then
         S.isLocal, S.why = false, 'The game was not started with a --server address, so the add-on cannot tell where it plays. ' ..
             'Start the game from the XI: Forever Offline launcher.';
-        S.whyJa = 'ゲームが --server のアドレスなしで起動されたため、どこで遊んでいるのか分かりません。' ..
-            'XI: Forever Offline のランチャーからゲームを起動してください。';
     elseif not isLoopback(host) then
         S.isLocal, S.why = false, 'This game plays on another computer. The character editor works only on your own ' ..
             'XI: Forever Offline world on this PC, never on a server over the network.';
-        S.whyJa = 'このゲームは別のコンピューターのサーバーで遊んでいます。キャラクターエディターは、この PC 上の自分の ' ..
-            'XI: Forever Offline のワールドでだけ使えます。ネットワーク越しのサーバーでは使えません。';
     else
-        S.isLocal, S.why, S.whyJa = true, '', '';
+        S.isLocal, S.why = true, '';
     end
 end
 
@@ -440,12 +436,9 @@ BAG_NAMES[MAIL] = 'Delivery box';
 J.BAG_NAMES_JA = { [0] = 'かばん', [1] = 'モグ金庫', [2] = '収納家具', [4] = 'モグロッカー', [5] = 'モグサッチェル',
     [6] = 'モグサック', [7] = 'モグケース', [8] = 'モグワードローブ', [9] = 'モグ金庫2', [MAIL] = 'ポスト' };
 for n = 2, 8 do J.BAG_NAMES_JA[8 + n] = 'モグワードローブ' .. n; end
-J.BAG_NOTE_JA = { [1] = 'モグハウス内', [9] = 'モグハウス内', [2] = 'モグハウス・調度品', [4] = 'モグハウス内',
-    [8] = '装備品' };
-for n = 10, 16 do J.BAG_NOTE_JA[n] = '装備品'; end
 
 function J.bagName(bag)
-    return L(BAG_NAMES[bag], J.BAG_NAMES_JA[bag] or BAG_NAMES[bag]);
+    return G(BAG_NAMES[bag], J.BAG_NAMES_JA[bag] or BAG_NAMES[bag]);
 end
 
 -- a sender's name as the game takes it: 1-15 letters, digits, spaces, ' or -
@@ -555,7 +548,7 @@ local function bypass(op)
     if S.applying or op.forced then return; end
     op.action, op.forced = op.action .. ' force', true;
     op.ok, op.answer, op.bypass = nil, nil, nil;
-    op.title = op.title .. L(' (requirement bypassed)', '（条件を無視）');
+    op.title = op.title .. ' (requirement bypassed)';
 end
 
 -- the character arrived after an answer: the next change, or stop
@@ -568,7 +561,7 @@ local function opFinished()
         S.applied[#S.applied + 1] = { ok = true, text = op.answer or op.title };
         if S.applying then sendNext(); end
     else
-        S.applied[#S.applied + 1] = { ok = false, text = op.title .. L(': ', '：') .. (op.answer or L('no answer', '応答なし')) };
+        S.applied[#S.applied + 1] = { ok = false, text = op.title .. ': ' .. (op.answer or 'no answer') };
         S.applying = false;             -- the rest waits: fix it or take it off, then Apply again
     end
 end
@@ -761,10 +754,8 @@ local function onLine(payload)
         opFinished();
     elseif kind == 'unknown' then
         S.status, S.busy, S.applying, S.current = 'Server module too old', false, false, nil;
-        S.refused = L('The server module in your world is older than this add-on. Copy the new server/xifedit.lua into ' ..
-            'server/modules/custom/late, then stop the world and PLAY again.',
-            'ワールドのサーバーモジュールがこのアドオンより古いです。新しい server/xifedit.lua を ' ..
-            'server/modules/custom/late にコピーしてから、ワールドを STOP して、もう一度 PLAY してください。');
+        S.refused = 'The server module in your world is older than this add-on. Copy the new server/xifedit.lua into ' ..
+            'server/modules/custom/late, then stop the world and PLAY again.';
     end
 end
 
@@ -932,10 +923,10 @@ end
 
 -- why an item can't be given (nil = it can); as the server checks it
 local function blocked(it, maxLevel)
-    if it.id == 65535 or it.serverType == 'CURRENCY_TYPE' then return L('currency', '通貨'); end
-    if it.serverType == 'LINKSHELL_TYPE' or (it.id >= 513 and it.id <= 515) then return L('made in the game', 'ゲーム内で作るもの'); end
-    if maxLevel and it.level > maxLevel then return L('above level ' .. maxLevel, 'レベル' .. maxLevel .. 'より上'); end
-    if catalog.serverFound and catalog.sType[it.id] == nil then return L('not in this world', 'このワールドにない'); end
+    if it.id == 65535 or it.serverType == 'CURRENCY_TYPE' then return 'currency'; end
+    if it.serverType == 'LINKSHELL_TYPE' or (it.id >= 513 and it.id <= 515) then return 'made in the game'; end
+    if maxLevel and it.level > maxLevel then return 'above level ' .. maxLevel; end
+    if catalog.serverFound and catalog.sType[it.id] == nil then return 'not in this world'; end
     return nil;
 end
 
@@ -986,7 +977,7 @@ function J.ahLabel(key, english)
 end
 
 function J.ahGroup(name)
-    return L(name, J.AH_JA[name] or name);
+    return G(name, J.AH_JA[name] or name);
 end
 
 local JOB_ORDER = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG',
@@ -1005,24 +996,24 @@ for i, abbr in ipairs(JOB_ORDER) do J.JOB_INDEX[abbr] = i; end
 -- a job by its abbreviation: BLM in English, 黒 in Japanese
 function J.jobShort(abbr)
     local i = J.JOB_INDEX[abbr];
-    return L(abbr, i and J.JOB_SHORT_JA[i] or abbr);
+    return G(abbr, i and J.JOB_SHORT_JA[i] or abbr);
 end
 
 -- a job's full name in Japanese (黒魔道士), its abbreviation in English
 function J.jobLong(abbr)
     local i = J.JOB_INDEX[abbr];
-    return L(abbr, i and J.JOB_NAMES_JA[i] or abbr);
+    return G(abbr, i and J.JOB_NAMES_JA[i] or abbr);
 end
 
 local function jobsText(mask)
     if mask == 0 then return ''; end
-    if bit.band(mask, ALL_JOBS) == ALL_JOBS then return L('All jobs', 'すべてのジョブ'); end
+    if bit.band(mask, ALL_JOBS) == ALL_JOBS then return 'All jobs'; end
     local t = {};
     for i, abbr in ipairs(JOB_ORDER) do
-        if bit.band(mask, bit.lshift(1, i)) ~= 0 then t[#t + 1] = L(abbr, J.JOB_SHORT_JA[i]); end
+        if bit.band(mask, bit.lshift(1, i)) ~= 0 then t[#t + 1] = G(abbr, J.JOB_SHORT_JA[i]); end
     end
-    if #t > 6 then return L(#t .. ' jobs', #t .. 'ジョブ'); end
-    return table.concat(t, L(' ', ''));
+    if #t > 6 then return #t .. ' jobs'; end
+    return table.concat(t, ' ');
 end
 
 -- the items that pass the filters, sorted; cached until a filter changes
@@ -1358,12 +1349,12 @@ end
 
 local function jobsTab()
     local c, r = S.char, S.rules;
-    heading(L('Jobs', 'ジョブ'));
+    heading('Jobs');
     local capOp = queued('cap');
     card('##xifedit_capcard', 4, function()
         flowStart();
-        flow(textW(L('Level cap ', 'レベル上限 ') .. c.cap) + GAP);
-        txt(L('Level cap', 'レベル上限'));
+        flow(textW('Level cap ' .. c.cap) + GAP);
+        txt('Level cap');
         same();
         txt(tostring(c.cap), C.accent);
         for _, step in ipairs(r.caps) do
@@ -1375,51 +1366,43 @@ local function jobsTab()
                 else
                     local lines = {};
                     if step > c.cap then
-                        lines[1] = L('Limit Break quests up to ' .. step .. ' flagged complete.',
-                            'レベル' .. step .. 'までの限界突破クエストを完了にする');
+                        lines[1] = 'Limit Break quests up to ' .. step .. ' flagged complete.';
                     else
-                        lines[1] = L('Limit Break quests above ' .. step .. ' taken back.',
-                            'レベル' .. step .. 'より上の限界突破クエストを未完了に戻す');
+                        lines[1] = 'Limit Break quests above ' .. step .. ' taken back.';
                         if c.mlvl > step then
-                            lines[2] = L(c.main .. ' lowered ' .. c.mlvl .. ' -> ' .. step .. '.',
-                                J.jobLong(c.main) .. 'のレベル ' .. c.mlvl .. ' → ' .. step);
+                            lines[2] = J.jobLong(c.main) .. ' lowered ' .. c.mlvl .. ' -> ' .. step .. '.';
                         end
                     end
                     enqueue({ key = 'cap', value = step, action = 'cap ' .. step,
-                              title = L('Level cap ' .. c.cap .. ' -> ' .. step, 'レベル上限 ' .. c.cap .. ' → ' .. step),
+                              title = 'Level cap ' .. c.cap .. ' -> ' .. step,
                               auto = lines });
                 end
             end
         end
-        wrapped(L('Raising a level past the cap does the Limit Break quests for you. Raising the cap itself needs a job ' ..
+        wrapped('Raising a level past the cap does the Limit Break quests for you. Raising the cap itself needs a job ' ..
             'at the old cap first, as in the game. Experience inside the level resets to 0 when a level changes. Only ' ..
-            "the main job's level changes here: make another job the main job (below) to edit its level.",
-            'レベル上限を超えてレベルを上げると、限界突破クエストも済ませます。上限そのものを上げるには、ゲームと同じく' ..
-            '今の上限に達したジョブが必要です。レベルが変わると、レベル内の経験値は0に戻ります。ここで変えられるのは' ..
-            'メインジョブのレベルだけです。ほかのジョブは、下でメインジョブにしてから変えてください。'), C.muted);
+            "the main job's level changes here: make another job the main job (below) to edit its level.", C.muted);
     end);
 
     local subOp = queued('subjob');
     card('##xifedit_subcard', 2, function()
         local x0, w = cursorX(), avail();
-        txt(L('Support jobs', 'サポートジョブ'));
+        txt('Support jobs');
         same();
         if S.subjobOn then
-            tag(L('unlocked', '解放済み'), 'sub');
+            tag('unlocked', 'sub');
         else
-            txt(L('locked', '未解放'), C.muted);
-            if subOp then same(); tag(L('pending', '予定'), 'pend'); end
-            local unlock = L('Unlock', '解放');
+            txt('locked', C.muted);
+            if subOp then same(); tag('pending', 'pend'); end
+            local unlock = 'Unlock';
             atRight(x0, w, buttonW(unlock));
             if button(unlock .. '##xifedit_subjob', subOp and 'pend' or nil) then
                 if subOp then
                     unqueue('subjob');
                 else
-                    enqueue({ key = 'subjob', action = 'subjob', title = L('Unlock support jobs', 'サポートジョブを解放'),
-                              auto = { L('The support job quest of your nation flagged complete.',
-                                         '所属国のサポートジョブのクエストを完了にする') },
-                              note = L('Needs a job at level 18 first, as in the game.',
-                                       'ゲームと同じく、先にレベル18のジョブが必要です。') });
+                    enqueue({ key = 'subjob', action = 'subjob', title = 'Unlock support jobs',
+                              auto = { 'The support job quest of your nation flagged complete.' },
+                              note = 'Needs a job at level 18 first, as in the game.' });
                 end
             end
         end
@@ -1427,7 +1410,7 @@ local function jobsTab()
 
     local flags = bit.bor(rawget(_G, 'ImGuiTableFlags_RowBg') or 0, rawget(_G, 'ImGuiTableFlags_BordersInnerH') or 0,
                           rawget(_G, 'ImGuiTableFlags_SizingStretchProp') or 0);
-    local mainL, supL, eraL = L('Main', 'メイン'), L('Support', 'サポート'), L('not in this era', 'この時代設定にない');
+    local mainL, supL, eraL = 'Main', 'Support', 'not in this era';
     local actW = math.max(buttonW(mainL) + GAP + buttonW(supL), textW(eraL));
     if imgui.BeginTable('##xifedit_jobs', 3, flags) then
         local ok, err = pcall(function()
@@ -1435,12 +1418,12 @@ local function jobsTab()
             imgui.TableSetupColumn('LEVEL', rawget(_G, 'ImGuiTableColumnFlags_WidthFixed') or 0, 160);
             imgui.TableSetupColumn('SET', rawget(_G, 'ImGuiTableColumnFlags_WidthFixed') or 0, actW);
             imgui.TableNextRow();
-            imgui.TableNextColumn(); subheading(L('Job', 'ジョブ'));
-            imgui.TableNextColumn(); subheading(L('Level', 'レベル'));
-            imgui.TableNextColumn(); subheading(L('Set as', '設定'));
+            imgui.TableNextColumn(); subheading('Job');
+            imgui.TableNextColumn(); subheading('Level');
+            imgui.TableNextColumn(); subheading('Set as');
             local levelOp, mainOp, supOp = queued('level'), queued('main'), queued('sub');
             for ji, j in ipairs(JOB_NAMES) do
-                local abbr, name = j[1], L(j[2], J.JOB_NAMES_JA[ji]);
+                local abbr, name = j[1], G(j[2], J.JOB_NAMES_JA[ji]);
                 local level = S.jobs[abbr] or 0;
                 local isMain, isSub = abbr == c.main, abbr == c.sub;
                 local has, era = hasJob(abbr), inEra(abbr);
@@ -1448,12 +1431,12 @@ local function jobsTab()
                 imgui.TableNextRow();
                 imgui.TableNextColumn();
                 local dim = not has and not isMain;
-                txt(L(abbr, name), dim and C.muted or C.text); same(); txt(L(name, abbr), C.muted);
-                if isMain then same(); tag(L('main', 'メイン'), 'main'); end
-                if isSub then same(); tag(L('support', 'サポート'), 'sub'); end
+                txt(G(abbr, name), dim and C.muted or C.text); same(); txt(G(name, abbr), C.muted);
+                if isMain then same(); tag('main', 'main'); end
+                if isSub then same(); tag('support', 'sub'); end
                 if (isMain and levelOp) or unlockOp or (mainOp and mainOp.value == abbr)
                     or (supOp and (supOp.value == abbr or (isSub and supOp.value == 'none'))) then
-                    same(); tag(L('pending', '予定'), 'pend');
+                    same(); tag('pending', 'pend');
                 end
                 imgui.TableNextColumn();
                 if isMain then
@@ -1466,13 +1449,12 @@ local function jobsTab()
                         else
                             local lines = {};
                             if l > c.cap then
-                                lines[1] = L('Limit Break quests flagged complete (level cap ' .. c.cap .. ' -> ' .. capFor(l) .. ').',
-                                    '限界突破クエストを完了にする（レベル上限 ' .. c.cap .. ' → ' .. capFor(l) .. '）');
+                                lines[1] = 'Limit Break quests flagged complete (level cap ' .. c.cap .. ' -> ' .. capFor(l) .. ').';
                             end
                             enqueue({ key = 'level', value = l, action = 'level ' .. l,
-                                      title = L(c.main .. ' -> level ' .. l, J.jobLong(c.main) .. 'のレベル → ' .. l),
+                                      title = J.jobLong(c.main) .. ' -> level ' .. l,
                                       auto = lines,
-                                      note = L('Experience in the level resets to 0.', 'レベル内の経験値は0に戻ります。') });
+                                      note = 'Experience in the level resets to 0.' });
                         end
                     end
                     imgui.PopItemWidth();
@@ -1484,16 +1466,14 @@ local function jobsTab()
                 if not era then
                     txt(eraL, C.muted);
                 elseif not has then
-                    if button(L('Unlock', '取得') .. '##xifedit_unl' .. abbr, unlockOp and 'pend' or nil) then
+                    if button('Unlock##xifedit_unl' .. abbr, unlockOp and 'pend' or nil) then
                         if unlockOp then
                             unqueue('unlock:' .. abbr);
                         else
                             enqueue({ key = 'unlock:' .. abbr, action = 'unlock ' .. abbr,
-                                      title = L('Unlock ' .. abbr .. ' (' .. name .. ')', name .. 'を取得'),
-                                      auto = { L('Its quest flagged complete; its gesture key item and title given.',
-                                                 'ジョブ取得クエストを完了にし、ジョブエモートのだいじなものと称号を渡す') },
-                                      note = L('An advanced job needs another job at level 30 first, as in the game.',
-                                               'エクストラジョブは、ゲームと同じく先にほかのジョブがレベル30必要です。') });
+                                      title = 'Unlock ' .. abbr .. ' (' .. name .. ')',
+                                      auto = { 'Its quest flagged complete; its gesture key item and title given.' },
+                                      note = 'An advanced job needs another job at level 30 first, as in the game.' });
                         end
                     end
                 else
@@ -1503,10 +1483,8 @@ local function jobsTab()
                             unqueue('main');
                         else
                             enqueue({ key = 'main', value = abbr, action = 'main ' .. abbr,
-                                      title = L('Main job ' .. c.main .. ' -> ' .. abbr,
-                                                'メインジョブ ' .. J.jobLong(c.main) .. ' → ' .. name),
-                                      auto = isSub and { L('Support job cleared: ' .. abbr .. ' was it.',
-                                                           'サポートジョブを外す（' .. name .. 'だったため）') } or nil });
+                                      title = 'Main job ' .. J.jobLong(c.main) .. ' -> ' .. J.jobLong(abbr),
+                                      auto = isSub and { 'Support job cleared: ' .. J.jobLong(abbr) .. ' was it.' } or nil });
                         end
                     end
                     same();
@@ -1520,13 +1498,11 @@ local function jobsTab()
                             unqueue('sub');
                         elseif isSub then
                             enqueue({ key = 'sub', value = 'none', action = 'sub none',
-                                      title = L('Remove the support job ' .. abbr, 'サポートジョブ（' .. name .. '）を外す') });
+                                      title = 'Remove the support job ' .. J.jobLong(abbr) });
                         else
                             enqueue({ key = 'sub', value = abbr, action = 'sub ' .. abbr,
-                                      title = L('Support job ' .. c.sub .. ' -> ' .. abbr,
-                                                'サポートジョブ ' .. (c.sub ~= '-' and J.jobLong(c.sub) or 'なし') .. ' → ' .. name),
-                                      auto = (not S.subjobOn) and { L('Support jobs unlocked first.',
-                                                                      '先にサポートジョブを解放する') } or nil });
+                                      title = 'Support job ' .. J.jobLong(c.sub) .. ' -> ' .. J.jobLong(abbr),
+                                      auto = (not S.subjobOn) and { 'Support jobs unlocked first.' } or nil });
                         end
                     end
                 end
@@ -1536,12 +1512,9 @@ local function jobsTab()
         if not ok then error(err, 0); end
     end
     imgui.Spacing();
-    wrapped(L('Main and Support change jobs right where you stand, as a Mog House would; a job not unlocked yet is ' ..
+    wrapped('Main and Support change jobs right where you stand, as a Mog House would; a job not unlocked yet is ' ..
         'unlocked first. Locking a job again, and the levels of jobs other than the main one, change only with the world ' ..
-        'stopped: use the desktop app for those.',
-        '「メイン」と「サポート」は、モグハウスと同じようにその場でジョブを変えます。未取得のジョブは先に取得します。' ..
-        'ジョブを未取得に戻すことと、メインジョブ以外のレベルは、ワールドを止めたときにしか変えられません。' ..
-        'デスクトップアプリを使ってください。'), C.muted);
+        'stopped: use the desktop app for those.', C.muted);
 end
 
 local SHOW_MOST = 250;
@@ -1549,7 +1522,7 @@ local SHOW_MOST = 250;
 local function categoriesPane()
     local f = S.filter;
     local all = f.cat == nil and f.group == nil;
-    if imgui.Selectable(string.format(L('All items  (%s)##xifedit_all', 'すべてのアイテム  (%s)##xifedit_all'),
+    if imgui.Selectable(string.format('All items  (%s)##xifedit_all',
             comma(#catalog.items)), all) then
         f.cat, f.group = nil, nil;
     end
@@ -1574,17 +1547,14 @@ end
 
 local function resultsPane(list, maxLevel)
     local shown = math.min(#list, SHOW_MOST);
-    wrapped(L(string.format('%s item%s%s', comma(#list), #list == 1 and '' or 's', #list > SHOW_MOST and
-        string.format(' - the first %d shown; narrow it down with the filters', SHOW_MOST) or ''),
-        string.format('%s件%s', comma(#list), #list > SHOW_MOST and
-        string.format('（先頭の%d件を表示。条件で絞り込んでください）', SHOW_MOST) or '')), C.muted);
+    wrapped(string.format('%s item%s%s', comma(#list), #list == 1 and '' or 's', #list > SHOW_MOST and
+        string.format(' - the first %d shown; narrow it down with the filters', SHOW_MOST) or ''), C.muted);
     if #list == 0 then
-        wrapped(L('Nothing matches. Try another category, or clear a filter.',
-            '見つかりません。ほかの分類を選ぶか、条件を外してください。'), C.muted);
+        wrapped('Nothing matches. Try another category, or clear a filter.', C.muted);
         return;
     end
     imgui.Separator();
-    local addL = L('Add', '追加');
+    local addL = 'Add';
     for i = 1, shown do
         local it = list[i];
         local why = blocked(it, maxLevel);
@@ -1605,23 +1575,19 @@ local function resultsPane(list, maxLevel)
         elseif button(addL .. '##xifedit_add' .. it.id) then
             local q = it.rare and 1 or S.qty[1];
             local op = { key = 'give:' .. it.id .. ':' .. nextId(), action = string.format('give %d %d %d', it.id, q, S.giveBag),
-                         title = L(string.format('Give %d x %s -> %s', q, name, BAG_NAMES[S.giveBag]),
-                                   string.format('「%s」×%d → %s', name, q, J.bagName(S.giveBag))) };
+                         title = string.format('Give %d x %s -> %s', q, name, J.bagName(S.giveBag)) };
             if S.giveBag == MAIL then
                 local from = S.sender[1]:match('^%s*(.-)%s*$');
                 if from == '' then from = 'Moogle'; end
                 op.action = string.format('deliver %d %d from:%s', it.id, q, from:gsub(' ', '_'));
-                op.title = L(string.format('Mail %d x %s to the delivery box, from %s', q, name, from),
-                             string.format('「%s」×%dをポストへ送る（差出人：%s）', name, q, from));
+                op.title = string.format('Mail %d x %s to the delivery box, from %s', q, name, from);
             elseif S.giveBag ~= 0 then
-                op.auto = { L('Through the inventory, then moved to the ' .. BAG_NAMES[S.giveBag] .. '.',
-                              'かばんに入れてから、' .. J.bagName(S.giveBag) .. 'へ移す') };
+                op.auto = { 'Through the inventory, then moved to the ' .. J.bagName(S.giveBag) .. '.' };
             end
-            if it.rare and S.qty[1] > 1 then op.note = L('Rare: one at most, so 1.', 'Rare：1個までなので1個です。'); end
-            if it.ex then op.note = L("Ex: it can't be traded away again.", 'Ex：あとで人に渡すことはできません。'); end
+            if it.rare and S.qty[1] > 1 then op.note = 'Rare: one at most, so 1.'; end
+            if it.ex then op.note = "Ex: it can't be traded away again."; end
             if q > it.stack then
-                op.note = L(string.format('%d stacks of %d.', math.ceil(q / it.stack), it.stack),
-                            string.format('%dスタック（%d個ずつ）です。', math.ceil(q / it.stack), it.stack));
+                op.note = string.format('%d stacks of %d.', math.ceil(q / it.stack), it.stack);
             end
             enqueue(op);
         end
@@ -1631,18 +1597,18 @@ local function resultsPane(list, maxLevel)
         if it.level > 0 then parts[#parts + 1] = 'Lv ' .. it.level; end
         local jobs = jobsText(it.jobs);
         if jobs ~= '' then parts[#parts + 1] = jobs; end
-        if it.stack > 1 then parts[#parts + 1] = L('stack ', 'スタック ') .. it.stack; end
-        if #parts > 0 then wrapped(table.concat(parts, L('  -  ', '  ・  ')), C.muted); end
+        if it.stack > 1 then parts[#parts + 1] = 'stack ' .. it.stack; end
+        if #parts > 0 then wrapped(table.concat(parts, '  -  '), C.muted); end
         imgui.Separator();
     end
 end
 
 local function itemsTab()
     local c, r = S.char, S.rules;
-    heading(L('Items & Gil', 'アイテム・ギル'));
+    heading('Items & Gil');
     card('##xifedit_gilcard', 1, function()
         flowStart();
-        local gilL = L('Gil', 'ギル');
+        local gilL = 'Gil';
         flow(textW(gilL) + GAP + 190);
         txt(gilL); same();
         imgui.PushItemWidth(190);
@@ -1650,19 +1616,19 @@ local function itemsTab()
             local g = math.max(0, math.min(r.gilMax, S.edit.gil[1]));
             S.edit.gil[1] = g;
             if g == c.gil then unqueue('gil');
-            else enqueue({ key = 'gil', value = g, action = 'gil ' .. g, title = L('Gil -> ', 'ギル → ') .. comma(g) }); end
+            else enqueue({ key = 'gil', value = g, action = 'gil ' .. g, title = 'Gil -> ' .. comma(g) }); end
         end
         imgui.PopItemWidth();
-        local range = L('0 - ', '0〜') .. comma(r.gilMax);
+        local range = '0 - ' .. comma(r.gilMax);
         flow(textW(range));
         txt(range, C.muted);
     end);
 
     imgui.Spacing();
-    subheading(L('Give items', 'アイテムを渡す'));
+    subheading('Give items');
     local pct = buildCatalog();
     if pct < 100 then
-        txt(string.format(L('Reading the item list... %d%%', 'アイテム一覧を読み込み中… %d%%'), pct), C.muted);
+        txt(string.format('Reading the item list... %d%%', pct), C.muted);
         return;
     end
 
@@ -1674,34 +1640,34 @@ local function itemsTab()
     imgui.PushItemWidth(findW);
     imgui.InputText('##xifedit_find', S.find, 48);
     imgui.PopItemWidth();
-    local qtyL = L('Qty', '個数');
+    local qtyL = 'Qty';
     flow(textW(qtyL) + GAP + 120);
     txt(qtyL); same();
     imgui.PushItemWidth(120);
     imgui.InputInt('##xifedit_qty', S.qty, 1, 12);
     imgui.PopItemWidth();
     if S.qty[1] < 1 then S.qty[1] = 1; end
-    local bagW = textW(L('Mog Wardrobe 8  (80 free)', 'モグワードローブ8  （空き80）')) + frameH() + 2 * PAD_X;
-    local toL = L('to', '送り先');
+    local bagW = textW('Mog Wardrobe 8  (80 free)') + frameH() + 2 * PAD_X;
+    local toL = 'to';
     flow(textW(toL) + GAP + bagW);
     txt(toL); same();
     imgui.PushItemWidth(bagW);
     local function bagLabel(bag)
-        if bag == MAIL then return L('Delivery box (as mail)', 'ポスト（宅配で送る）'); end
+        if bag == MAIL then return 'Delivery box (as mail)'; end
         local b = readBag(bag);
-        return string.format(L('%s  (%d free)', '%s  （空き%d）'), J.bagName(bag), b and (b.size - b.used) or 0);
+        return string.format('%s  (%d free)', J.bagName(bag), b and (b.size - b.used) or 0);
     end
     if S.giveBag ~= MAIL and readBag(S.giveBag) == nil then S.giveBag = 0; end
     if imgui.BeginCombo('##xifedit_bag', bagLabel(S.giveBag)) then
         local ok, err = pcall(function()
             for _, bag in ipairs(BAG_ORDER) do
                 if bag ~= 3 and readBag(bag) then
-                    local note = L(BAG_NOTE[bag], J.BAG_NOTE_JA[bag]);
+                    local note = BAG_NOTE[bag];
                     local label = bagLabel(bag) .. (note and ('  - ' .. note) or '');
                     if imgui.Selectable(label .. '##xifedit_bag' .. bag, S.giveBag == bag) then S.giveBag = bag; end
                 end
             end
-            if imgui.Selectable(bagLabel(MAIL) .. L('  - collect it at a moogle', '  - モーグリから受け取る') ..
+            if imgui.Selectable(bagLabel(MAIL) .. '  - collect it at a moogle' ..
                     '##xifedit_bag' .. MAIL, S.giveBag == MAIL) then
                 S.giveBag = MAIL;
             end
@@ -1711,7 +1677,7 @@ local function itemsTab()
     end
     imgui.PopItemWidth();
     if S.giveBag == MAIL then
-        local fromL = L('from', '差出人');
+        local fromL = 'from';
         flow(textW(fromL) + GAP + 170);
         txt(fromL); same();
         imgui.PushItemWidth(170);
@@ -1719,16 +1685,16 @@ local function itemsTab()
         imgui.PopItemWidth();
         local from = S.sender[1]:match('^%s*(.-)%s*$');
         if from ~= '' and not goodSender(from) then
-            local rule = L("1-15 letters, digits, spaces, ' or -", "半角の英数字・スペース・' -で1〜15文字");
+            local rule = "1-15 letters, digits, spaces, ' or -";
             flow(textW(rule));
             txt(rule, C.dangerText);
         end
     end
 
     flowStart();
-    local anyL = L('Any', 'すべて');
-    local comboW = textW(L('WAR', anyL)) + frameH() + 2 * PAD_X + 10;
-    local jobL = L('Job', 'ジョブ');
+    local anyL = 'Any';
+    local comboW = textW('WAR') + frameH() + 2 * PAD_X + 10;
+    local jobL = 'Job';
     flow(textW(jobL) + GAP + comboW);
     txt(jobL); same();
     imgui.PushItemWidth(comboW);
@@ -1744,14 +1710,14 @@ local function itemsTab()
     end
     imgui.PopItemWidth();
     local lvlW = textW('99') + 2 * frameH() + 2 * PAD_X + 16;
-    local upL = L('Up to level', 'レベル上限');
+    local upL = 'Up to level';
     flow(textW(upL) + GAP + lvlW);
     txt(upL); same();
     imgui.PushItemWidth(lvlW);
     imgui.InputInt('##xifedit_maxlvl', f.maxLvl, 1, 10);
     imgui.PopItemWidth();
     f.maxLvl[1] = math.max(0, math.min(99, f.maxLvl[1]));
-    local mineL = L('My job & level', '今のジョブとレベル');
+    local mineL = 'My job & level';
     flow(buttonW(mineL));
     if button(mineL) then
         for i, abbr in ipairs(JOB_ORDER) do
@@ -1759,7 +1725,7 @@ local function itemsTab()
         end
         f.maxLvl[1] = c.mlvl;
     end
-    local clearL = L('Clear filters', '条件をクリア');
+    local clearL = 'Clear filters';
     flow(buttonW(clearL));
     if button(clearL) then
         f.job, f.maxLvl[1], f.hideRare[1], f.hideEx[1], f.giveable[1] = 0, 0, false, false, true;
@@ -1767,11 +1733,11 @@ local function itemsTab()
     end
 
     flowStart();
-    local rareL, exL, giveL = L('Hide Rare', 'Rareを隠す'), L('Hide Ex', 'Exを隠す'), L('Only what can be given', '渡せるものだけ');
+    local rareL, exL, giveL = 'Hide Rare', 'Hide Ex', 'Only what can be given';
     flow(checkboxW(rareL)); imgui.Checkbox(rareL .. '##xifedit_hr', f.hideRare);
     flow(checkboxW(exL)); imgui.Checkbox(exL .. '##xifedit_hx', f.hideEx);
     flow(checkboxW(giveL)); imgui.Checkbox(giveL .. '##xifedit_give', f.giveable);
-    local sortL, nameL, levelL = L('Sort', '並び順'), L('Name', '名前'), L('Level', 'レベル');
+    local sortL, nameL, levelL = 'Sort', 'Name', 'Level';
     flow(textW(sortL) + 2 * GAP + buttonW(nameL) + buttonW(levelL));
     txt(sortL); same();
     if button(nameL .. '##xifedit_sortn', f.sort == 'name' and 'on' or nil) then f.sort = 'name'; end
@@ -1790,33 +1756,28 @@ local function itemsTab()
 end
 
 local function bagsTab()
-    heading(L('Bags', '収納'));
-    wrapped(L('What the game on this PC shows in each of your bags. Remove takes an item away for good (equipped items ' ..
-        'have to come off first). The Mog Safe, Storage and Mog Locker change only in your Mog House.',
-        'この PC のゲームが表示している、各収納の中身です。「削除」はアイテムを完全に消します（装備中のものは先に外して' ..
-        'ください）。モグ金庫・収納家具・モグロッカーは、モグハウスにいるときだけ変わります。'), C.muted);
+    heading('Bags');
+    wrapped('What the game on this PC shows in each of your bags. Remove takes an item away for good (equipped items ' ..
+        'have to come off first). The Mog Safe, Storage and Mog Locker change only in your Mog House.', C.muted);
     imgui.Spacing();
     card('##xifedit_mailcard', 3, function()
         flowStart();
-        local boxL = L('Delivery box', 'ポスト');
+        local boxL = 'Delivery box';
         flow(textW(boxL) + GAP);
         txt(boxL);
         local pend = queued('collect');
-        local label = pend and L('Collect all (queued)', 'すべて受け取る（予定に追加済み）') or L('Collect all', 'すべて受け取る');
+        local label = pend and 'Collect all (queued)' or 'Collect all';
         flow(buttonW(label));
         if pend then
             disabledButton(label);
-        elseif button(L('Collect all', 'すべて受け取る') .. '##xifedit_collect') then
+        elseif button('Collect all##xifedit_collect') then
             enqueue({ key = 'collect', action = 'collect',
-                      title = L('Collect everything in the delivery box', 'ポストの中身をすべて受け取る → かばん'),
-                      note = L('Into the inventory, until it is full.', 'かばんがいっぱいになるまで受け取ります。') });
+                      title = 'Collect everything in the delivery box',
+                      note = 'Into the inventory, until it is full.' });
         end
-        wrapped(L('Takes everything waiting in your delivery box into the inventory (gil into your gil). Close the ' ..
+        wrapped('Takes everything waiting in your delivery box into the inventory (gil into your gil). Close the ' ..
             "delivery box window first. To mail yourself an item, pick Delivery box under Items & Gil. Taking out or " ..
-            'deleting one delivery, and mailing gil, are done in the desktop app.',
-            'ポストに届いているものをすべてかばんに受け取ります（ギルは所持ギルへ）。先にポストの画面を閉じてください。' ..
-            '自分にアイテムを宅配で送るには、「アイテム・ギル」で送り先に「ポスト」を選びます。1件ずつの受け取りや削除、' ..
-            'ギルの宅配はデスクトップアプリで行います。'), C.muted);
+            'deleting one delivery, and mailing gil, are done in the desktop app.', C.muted);
     end);
     for _, bag in ipairs(BAG_ORDER) do
         local b = readBag(bag);
@@ -1828,23 +1789,22 @@ local function bagsTab()
                 S.openBags[bag] = not open;
             end
             if open then
-                if #b.items == 0 then txt(L('   empty', '   空'), C.muted); end
-                local removeL = L('Remove', '削除');
+                if #b.items == 0 then txt('   empty', C.muted); end
+                local removeL = 'Remove';
                 for _, it in ipairs(b.items) do
                     local x0, w = cursorX(), avail();
                     local name = itemName(it.id);
                     local key = 'rm:' .. bag .. ':' .. it.slot;
                     local pend = queued(key);
-                    txt('   ' .. name .. (it.count > 1 and (L(' x ', ' ×') .. it.count) or ''));
-                    if it.equipped then same(); tag(L('equipped', '装備中'), 'main'); end
-                    if pend then same(); tag(L('to remove', '削除予定'), 'pend'); end
+                    txt('   ' .. name .. (it.count > 1 and (' x ' .. it.count) or ''));
+                    if it.equipped then same(); tag('equipped', 'main'); end
+                    if pend then same(); tag('to remove', 'pend'); end
                     if not it.equipped and not pend then
                         atRight(x0, w, buttonW(removeL));
                         if button(removeL .. '##xifedit_rm' .. bag .. '_' .. it.slot, 'danger') then
-                            local count = it.count > 1 and (L(' x ', '×') .. it.count) or '';
+                            local count = it.count > 1 and (' x ' .. it.count) or '';
                             enqueue({ key = key, action = string.format('remove %d %d %d', bag, it.slot, it.id),
-                                      title = L(string.format('Remove %s%s from the %s', name, count, BAG_NAMES[bag]),
-                                                string.format('%sから「%s」%sを削除', J.bagName(bag), name, count)) });
+                                      title = string.format('Remove %s%s from the %s', name, count, J.bagName(bag)) });
                         end
                     end
                 end
@@ -1935,7 +1895,7 @@ local function spellLevels(sp, only)
     local parts = {};
     for job = 1, #JOB_NAMES do
         if sp.levels[job] and inEra(JOB_NAMES[job][1]) and (only == 0 or only == job) then
-            parts[#parts + 1] = L(JOB_NAMES[job][1] .. ' ', J.JOB_SHORT_JA[job]) .. sp.levels[job];
+            parts[#parts + 1] = G(JOB_NAMES[job][1] .. ' ', J.JOB_SHORT_JA[job]) .. sp.levels[job];
         end
     end
     return table.concat(parts, '  ');
@@ -2003,7 +1963,7 @@ local function scopeButtons(label, key, action, titles, note)
     flow(textW(label));
     txt(label);
     local op = queued(key);
-    for _, sc in ipairs({ { 'main', L('Main job', 'メインジョブ') }, { 'all', L('Every job', '全ジョブ') } }) do
+    for _, sc in ipairs({ { 'main', 'Main job' }, { 'all', 'Every job' } }) do
         flow(buttonW(sc[2]));
         local mine = op and op.value == sc[1];
         if button(sc[2] .. '##xifedit_' .. key .. sc[1], mine and 'pend' or nil) then
@@ -2018,28 +1978,24 @@ end
 
 -- what the window says when the world's server module is older than this add-on
 function J.tooOld()
-    return L('The server module in your world is older than this add-on: copy the new one, then stop the world ' ..
-        'and PLAY again.', 'ワールドのサーバーモジュールがこのアドオンより古いです。新しいものをコピーしてから、ワールドを ' ..
-        'STOP して、もう一度 PLAY してください。');
+    return 'The server module in your world is older than this add-on: copy the new one, then stop the world ' ..
+        'and PLAY again.';
 end
 
 local function spellsTab()
-    heading(L('Spells', '魔法'));
+    heading('Spells');
     card('##xifedit_spellall', 2, function()
-        scopeButtons(L('Learn every spell the levels allow:', '今のレベルで覚えられる魔法をすべて習得：'), 'spells', 'spells',
-            { main = L('Learn every spell the main job can at its level', 'メインジョブが今のレベルで覚えられる魔法をすべて習得'),
-              all = L('Learn every spell your jobs can at their levels', '各ジョブが今のレベルで覚えられる魔法をすべて習得') },
-            L('Avatars and the other spells that come from a quest or a fight are left out.',
-              '召喚獣など、クエストや戦闘で覚える魔法は含みません。'));
-        wrapped(L('As in the desktop app, a spell can be learned once one of your jobs is at its level. The game ' ..
-            'shows what you know.', 'デスクトップアプリと同じく、どれかのジョブがその魔法のレベルに達していれば習得できます。' ..
-            '習得済みかどうかは、ゲームの情報をそのまま表示しています。'), C.muted);
+        scopeButtons('Learn every spell the levels allow:', 'spells', 'spells',
+            { main = 'Learn every spell the main job can at its level',
+              all = 'Learn every spell your jobs can at their levels' },
+            'Avatars and the other spells that come from a quest or a fight are left out.');
+        wrapped('As in the desktop app, a spell can be learned once one of your jobs is at its level. The game ' ..
+            'shows what you know.', C.muted);
     end);
 
     local list = readSpells();
     if list == nil then
-        wrapped(L("The world's spell table (server/sql/spell_list.sql, next to this Ashita) can't be read here.",
-            'ワールドの魔法一覧（この Ashita の隣の server/sql/spell_list.sql）を読み込めません。'), C.bad);
+        wrapped("The world's spell table (server/sql/spell_list.sql, next to this Ashita) can't be read here.", C.bad);
         return;
     end
     if S.eraTags == nil then
@@ -2054,27 +2010,27 @@ local function spellsTab()
     imgui.PushItemWidth(findW);
     imgui.InputText('##xifedit_spellfind', S.spellFind, 48);
     imgui.PopItemWidth();
-    local anyL = L('Any', 'すべて');
-    local typeW = textW(L('White Magic', '召喚魔法')) + frameH() + 2 * PAD_X + 10;
-    local typeL = L('Type', '種類');
+    local anyL = 'Any';
+    local typeW = textW('White Magic') + frameH() + 2 * PAD_X + 10;
+    local typeL = 'Type';
     flow(textW(typeL) + GAP + typeW);
     txt(typeL); same();
     imgui.PushItemWidth(typeW);
     local typeName = anyL;
-    for _, g in ipairs(SPELL_GROUPS) do if g[1] == f.group then typeName = L(g[2], g[3]); end end
+    for _, g in ipairs(SPELL_GROUPS) do if g[1] == f.group then typeName = G(g[2], g[3]); end end
     if imgui.BeginCombo('##xifedit_spelltype', typeName) then
         local ok, err = pcall(function()
             if imgui.Selectable(anyL .. '##xifedit_st0', f.group == 0) then f.group = 0; end
             for _, g in ipairs(SPELL_GROUPS) do
-                if imgui.Selectable(L(g[2], g[3]) .. '##xifedit_st' .. g[1], f.group == g[1]) then f.group = g[1]; end
+                if imgui.Selectable(G(g[2], g[3]) .. '##xifedit_st' .. g[1], f.group == g[1]) then f.group = g[1]; end
             end
         end);
         imgui.EndCombo();
         if not ok then error(err, 0); end
     end
     imgui.PopItemWidth();
-    local comboW = textW(L('WAR', anyL)) + frameH() + 2 * PAD_X + 10;
-    local jobL = L('Job', 'ジョブ');
+    local comboW = textW('WAR') + frameH() + 2 * PAD_X + 10;
+    local jobL = 'Job';
     flow(textW(jobL) + GAP + comboW);
     txt(jobL); same();
     imgui.PushItemWidth(comboW);
@@ -2089,16 +2045,14 @@ local function spellsTab()
         if not ok then error(err, 0); end
     end
     imgui.PopItemWidth();
-    local knownL, mineL = L('Hide known', '習得済みを隠す'), L('At my levels', '今のレベルで覚えられるものだけ');
+    local knownL, mineL = 'Hide known', 'At my levels';
     flow(checkboxW(knownL)); imgui.Checkbox(knownL .. '##xifedit_hk', f.hideKnown);
     flow(checkboxW(mineL)); imgui.Checkbox(mineL .. '##xifedit_lm', f.learnable);
 
     local view = spellView();
     local shown = math.min(#view, SHOW_MOST);
-    wrapped(L(string.format('%s spell%s%s', comma(#view), #view == 1 and '' or 's', #view > SHOW_MOST and
-        string.format(' - the first %d shown; narrow it down with the filters', SHOW_MOST) or ''),
-        string.format('%s件%s', comma(#view), #view > SHOW_MOST and
-        string.format('（先頭の%d件を表示。条件で絞り込んでください）', SHOW_MOST) or '')), C.muted);
+    wrapped(string.format('%s spell%s%s', comma(#view), #view == 1 and '' or 's', #view > SHOW_MOST and
+        string.format(' - the first %d shown; narrow it down with the filters', SHOW_MOST) or ''), C.muted);
     imgui.Separator();
     for i = 1, shown do
         local sp = view[i];
@@ -2106,21 +2060,20 @@ local function spellsTab()
         local key = 'spell:' .. sp.id;
         local op = queued(key);
         local able = canLearn(sp);
-        local label = sp.known and L('Forget', '忘れる') or L('Learn', '習得');
+        local label = sp.known and 'Forget' or 'Learn';
         local name = J.spellShown(sp);
         txt(name, (sp.known or able) and C.text or C.muted);
-        if sp.known then same(); tag(L('known', '習得済み'), 'sub'); end
-        if op then same(); tag(L('pending', '予定'), 'pend'); end
+        if sp.known then same(); tag('known', 'sub'); end
+        if op then same(); tag('pending', 'pend'); end
         atRight(x0, w, buttonW(label));
         if button(label .. '##xifedit_sp' .. sp.id, op and 'pend' or (sp.known and 'ghost' or nil)) then
             if op then
                 unqueue(key);
             elseif sp.known then
-                enqueue({ key = key, action = 'forget ' .. sp.id, title = L('Forget ' .. name, '「' .. name .. '」を忘れる') });
+                enqueue({ key = key, action = 'forget ' .. sp.id, title = 'Forget ' .. name });
             else
-                enqueue({ key = key, action = 'spell ' .. sp.id, title = L('Learn ' .. name, '「' .. name .. '」を習得'),
-                          note = (not able) and L('No job of yours is at its level yet (' .. spellLevels(sp, 0) .. ').',
-                              'まだどのジョブもこの魔法のレベルに達していません（' .. spellLevels(sp, 0) .. '）。') or nil });
+                enqueue({ key = key, action = 'spell ' .. sp.id, title = 'Learn ' .. name,
+                          note = (not able) and ('No job of yours is at its level yet (' .. spellLevels(sp, 0) .. ').') or nil });
             end
         end
         wrapped(spellLevels(sp, 0) .. ((isJa() and name ~= sp.name) and ('  ・  ' .. sp.name) or ''), C.muted);
@@ -2151,7 +2104,7 @@ J.CRAFT_NAMES_JA = { [48] = '釣り', [49] = '木工', [50] = '鍛冶', [51] = '
 J.CRAFT_RANKS_JA = { [0] = '素人', '見習', '徒弟', '下級職人', '名取', '目録', '印可', '高弟', '皆伝', '師範' };
 
 function J.craftRank(i)
-    return L(CRAFT_RANKS[i], J.CRAFT_RANKS_JA[i]);
+    return G(CRAFT_RANKS[i], J.CRAFT_RANKS_JA[i]);
 end
 
 local function table4(id, heads, widths, rows)
@@ -2177,31 +2130,29 @@ end
 
 
 local function skillsTab()
-    heading(L('Skills', 'スキル'));
+    heading('Skills');
     card('##xifedit_skillall', 2, function()
-        scopeButtons(L('Raise every skill to the cap of:', 'すべてのスキルを上限まで上げる：'), 'skills', 'skills',
-            { main = L('Every skill to the cap of the main job', 'すべてのスキルをメインジョブの上限まで'),
-              all = L('Every skill to the cap of your jobs', 'すべてのスキルを各ジョブの上限まで') },
-            L('Never lowers a skill.', 'スキルを下げることはありません。'));
-        wrapped(L('A skill goes up to the best cap of your jobs at their levels: skill gained on one job stays.',
-            'スキルは、各ジョブの今のレベルでの上限のうち、いちばん高いところまで上がります（あるジョブで上げたスキルは' ..
-            'そのまま残るため）。'), C.muted);
+        scopeButtons('Raise every skill to the cap of:', 'skills', 'skills',
+            { main = 'Every skill to the cap of the main job',
+              all = 'Every skill to the cap of your jobs' },
+            'Never lowers a skill.');
+        wrapped('A skill goes up to the best cap of your jobs at their levels: skill gained on one job stays.', C.muted);
     end);
 
     imgui.Spacing();
-    subheading(L('Combat and magic', '戦闘スキル・魔法スキル'));
-    if #S.skills == 0 then wrapped(L('None of your jobs has a skill yet.', 'まだどのジョブにもスキルがありません。'), C.muted); end
+    subheading('Combat and magic');
+    if #S.skills == 0 then wrapped('None of your jobs has a skill yet.', C.muted); end
     local numW = textW('9999') + 2 * frameH() + 2 * PAD_X + 16;
-    local nowL, capL = L('Now', '現在'), L('Cap', '上限');
-    table4('##xifedit_skills', { L('Skill', 'スキル'), nowL, capL, L('Set', '変更後') },
+    local nowL, capL = 'Now', 'Cap';
+    table4('##xifedit_skills', { 'Skill', nowL, capL, 'Set' },
         { nil, textW(nowL .. '  '), textW(capL .. '  '), numW }, function()
         for _, sk in ipairs(S.skills) do
-            local name = L(SKILL_NAMES[sk.id] or ('Skill ' .. sk.id), J.SKILL_NAMES_JA[sk.id] or ('スキル' .. sk.id));
+            local name = G(SKILL_NAMES[sk.id] or ('Skill ' .. sk.id), J.SKILL_NAMES_JA[sk.id] or ('Skill ' .. sk.id));
             local key = 'skill:' .. sk.id;
             imgui.TableNextRow();
             imgui.TableNextColumn();
             txt(name);
-            if queued(key) then same(); tag(L('pending', '予定'), 'pend'); end
+            if queued(key) then same(); tag('pending', 'pend'); end
             imgui.TableNextColumn(); txt(tostring(sk.now), sk.now >= sk.cap and sk.cap > 0 and C.ok or C.text);
             imgui.TableNextColumn(); txt(tostring(sk.cap), C.muted);
             imgui.TableNextColumn();
@@ -2214,7 +2165,7 @@ local function skillsTab()
                     unqueue(key);
                 else
                     enqueue({ key = key, value = buf[1], action = 'skill ' .. sk.id .. ' ' .. buf[1],
-                              title = L(name .. ' ' .. sk.now .. ' -> ' .. buf[1], name .. 'スキル ' .. sk.now .. ' → ' .. buf[1]) });
+                              title = name .. ' ' .. sk.now .. ' -> ' .. buf[1] });
                 end
             end
             imgui.PopItemWidth();
@@ -2222,29 +2173,27 @@ local function skillsTab()
     end);
 
     imgui.Spacing();
-    subheading(L('Crafts', '合成スキル'));
+    subheading('Crafts');
     local rule = S.craftRule;
     if rule then
         local used = 0;
         for id, level in pairs(S.crafts) do
             if id ~= 48 then used = used + math.max(0, level - rule.common); end
         end
-        wrapped(L(string.format('Levels above %d are shared by the crafts other than fishing: %d in this world, %d used. ' ..
-            'The guild rank follows the level.', rule.common, rule.points, used),
-            string.format('釣り以外の合成スキルは、%dを超える分を共有します（このワールドでは%d、使用中%d）。' ..
-            'ギルドランクはレベルに合わせて変わります。', rule.common, rule.points, used)), C.muted);
+        wrapped(string.format('Levels above %d are shared by the crafts other than fishing: %d in this world, %d used. ' ..
+            'The guild rank follows the level.', rule.common, rule.points, used), C.muted);
     end
-    local levelL = L('Level', 'レベル');
-    table4('##xifedit_crafts', { L('Craft', '合成'), levelL, L('Rank', 'ランク'), L('Set', '変更後') },
-        { nil, textW(levelL .. '  '), textW(L('Journeyman  ', '下級職人  ')), numW }, function()
+    local levelL = 'Level';
+    table4('##xifedit_crafts', { 'Craft', levelL, 'Rank', 'Set' },
+        { nil, textW(levelL .. '  '), textW('Journeyman  '), numW }, function()
         for _, cr in ipairs(CRAFT_NAMES) do
-            local id, name = cr[1], L(cr[2], J.CRAFT_NAMES_JA[cr[1]]);
+            local id, name = cr[1], G(cr[2], J.CRAFT_NAMES_JA[cr[1]]);
             local level = S.crafts[id] or 0;
             local key = 'craft:' .. id;
             imgui.TableNextRow();
             imgui.TableNextColumn();
             txt(name);
-            if queued(key) then same(); tag(L('pending', '予定'), 'pend'); end
+            if queued(key) then same(); tag('pending', 'pend'); end
             imgui.TableNextColumn(); txt(tostring(level));
             imgui.TableNextColumn(); txt(J.craftRank(math.max(0, math.ceil(level / 10) - 1)) or '', C.muted);
             imgui.TableNextColumn();
@@ -2258,8 +2207,8 @@ local function skillsTab()
                 else
                     local rank = J.craftRank(math.max(0, math.ceil(buf[1] / 10) - 1));
                     enqueue({ key = key, value = buf[1], action = 'craft ' .. id .. ' ' .. buf[1],
-                              title = L(name .. ' ' .. level .. ' -> ' .. buf[1], name .. ' ' .. level .. ' → ' .. buf[1]),
-                              auto = { L('Guild rank ' .. rank .. '.', 'ギルドランク：' .. rank) } });
+                              title = name .. ' ' .. level .. ' -> ' .. buf[1],
+                              auto = { 'Guild rank ' .. rank .. '.' } });
                 end
             end
             imgui.PopItemWidth();
@@ -2267,28 +2216,25 @@ local function skillsTab()
     end);
 
     imgui.Spacing();
-    subheading(L('Weapon skills from quests', 'クエストで覚えるウェポンスキル'));
-    wrapped(L('Learning one flags the quest that teaches it complete; forgetting it takes the quest back.',
-        '習得すると、それを教わるクエストを完了にします。忘れると、そのクエストを未受注に戻します。'), C.muted);
+    subheading('Weapon skills from quests');
+    wrapped('Learning one flags the quest that teaches it complete; forgetting it takes the quest back.', C.muted);
     for _, w in ipairs(S.ws) do
         local x0, wd = cursorX(), avail();
         local name = J.wsShown(w.name);
         local key = 'ws:' .. w.name;
         local op = queued(key);
-        local label = w.learned and L('Forget', '忘れる') or L('Learn', '習得');
+        local label = w.learned and 'Forget' or 'Learn';
         txt(name, w.learned and C.text or C.muted);
-        if w.learned then same(); tag(L('learned', '習得済み'), 'sub'); end
-        if op then same(); tag(L('pending', '予定'), 'pend'); end
+        if w.learned then same(); tag('learned', 'sub'); end
+        if op then same(); tag('pending', 'pend'); end
         atRight(x0, wd, buttonW(label));
         if button(label .. '##xifedit_ws' .. w.name, op and 'pend' or (w.learned and 'ghost' or nil)) then
             if op then
                 unqueue(key);
             else
                 enqueue({ key = key, action = 'ws ' .. w.name .. (w.learned and ' off' or ' on'),
-                          title = L((w.learned and 'Forget ' or 'Learn ') .. name,
-                                    'ウェポンスキル「' .. name .. '」を' .. (w.learned and '忘れる' or '習得')),
-                          auto = { L('Its quest flagged ' .. (w.learned and 'not started.' or 'complete.'),
-                                     'そのクエストを' .. (w.learned and '未受注に戻す' or '完了にする')) } });
+                          title = (w.learned and 'Forget ' or 'Learn ') .. name,
+                          auto = { 'Its quest flagged ' .. (w.learned and 'not started.' or 'complete.') } });
             end
         end
     end
@@ -2422,10 +2368,8 @@ local function view(key, list, text, pass, version, jaName, sortShown)
 end
 
 local function shownCount(n)
-    wrapped(L(string.format('%s shown%s', comma(math.min(n, SHOW_MOST)), n > SHOW_MOST and
-        string.format(' of %s - narrow it down with the search', comma(n)) or ''),
-        string.format('%s件を表示%s', comma(math.min(n, SHOW_MOST)), n > SHOW_MOST and
-        string.format('（全%s件。検索で絞り込んでください）', comma(n)) or '')), C.muted);
+    wrapped(string.format('%s shown%s', comma(math.min(n, SHOW_MOST)), n > SHOW_MOST and
+        string.format(' of %s - narrow it down with the search', comma(n)) or ''), C.muted);
 end
 
 local function searchBox(id, buf)
@@ -2441,8 +2385,7 @@ local QUEST_LOGS = { { 0, "San d'Oria", 'SANDORIA' }, { 1, 'Bastok', 'BASTOK' },
     { 3, 'Jeuno', 'JEUNO' }, { 4, 'Other Areas', 'OTHER_AREAS' }, { 5, 'Outlands', 'OUTLANDS' },
     { 6, 'Aht Urhgan', 'AHT_URHGAN', 'TOAU' }, { 7, 'Crystal War', 'CRYSTAL_WAR', 'WOTG' },
     { 8, 'Abyssea', 'ABYSSEA', 'ABYSSEA' }, { 9, 'Adoulin', 'ADOULIN', 'SOA' }, { 10, 'Coalition', 'COALITION', 'SOA' } };
-local QUEST_STATES = { { 'none', 'Not started', 0, '未受注' }, { 'active', 'In progress', 1, '進行中' },
-    { 'done', 'Complete', 2, '完了' } };
+local QUEST_STATES = { { 'none', 'Not started', 0 }, { 'active', 'In progress', 1 }, { 'done', 'Complete', 2 } };
 -- as the game's quest menu names its lists (i18n.QUEST_LOGS_JA)
 J.QUEST_LOGS_JA = { [0] = 'サンドリア', 'バストゥーク', 'ウィンダス', 'ジュノ', 'その他', '辺境', 'アトルガン', '過去世界',
     'アビセア', 'アドゥリン', 'ワークス' };
@@ -2481,23 +2424,19 @@ local function logInEra(l)
 end
 
 local function questsTab()
-    heading(L('Quests', 'クエスト'));
-    wrapped(L("A job's quest unlocks the job, a Limit Break quest moves the level cap and a weapon skill quest teaches " ..
+    heading('Quests');
+    wrapped("A job's quest unlocks the job, a Limit Break quest moves the level cap and a weapon skill quest teaches " ..
         'it, as in the desktop app; a quest set back to not started has its progress cleared. Taking back the ' ..
-        'quest that unlocked a job needs the desktop app.',
-        'デスクトップアプリと同じく、ジョブ取得クエストはジョブを取得し、限界突破クエストはレベル上限を、ウェポンスキルの' ..
-        'クエストはそのウェポンスキルを連動して変えます。未受注に戻したクエストは進行状況も消えます。ジョブを取得した' ..
-        'クエストを戻すには、デスクトップアプリが必要です。'), C.muted);
+        'quest that unlocked a job needs the desktop app.', C.muted);
     local cat = readQuests();
     if cat == nil then
-        wrapped(L("The world's quest list (server/scripts/globals/quests.lua, next to this Ashita) can't be read here.",
-            'ワールドのクエスト一覧（この Ashita の隣の server/scripts/globals/quests.lua）を読み込めません。'), C.bad);
+        wrapped("The world's quest list (server/scripts/globals/quests.lua, next to this Ashita) can't be read here.", C.bad);
         return;
     end
     flowStart();
     for _, l in ipairs(QUEST_LOGS) do
         if logInEra(l) and cat[l[1]] then
-            local name = L(l[2], J.QUEST_LOGS_JA[l[1]]);
+            local name = G(l[2], J.QUEST_LOGS_JA[l[1]]);
             flow(buttonW(name));
             if button(name .. '##xifedit_ql' .. l[1], S.questLog == l[1] and 'on' or nil) then S.questLog = l[1]; end
         end
@@ -2507,13 +2446,13 @@ local function questsTab()
     want(key, 'quests ' .. log);
     flowStart();
     searchBox('##xifedit_questfind', S.questFind);
-    for i, st in ipairs({ { -1, L('Any', 'すべて') }, { 0, L('Not started', '未受注') }, { 1, L('In progress', '進行中') },
-                          { 2, L('Complete', '完了') } }) do
+    for i, st in ipairs({ { -1, 'Any' }, { 0, 'Not started' }, { 1, 'In progress' },
+                          { 2, 'Complete' } }) do
         flow(buttonW(st[2]));
         if button(st[2] .. '##xifedit_qshow' .. i, S.questShow == st[1] + 1 and 'on' or nil) then S.questShow = st[1] + 1; end
     end
     local statuses = S.q[key];
-    if statuses == nil then txt(L('Asking the server...', 'サーバーに問い合わせ中…'), C.muted); return; end
+    if statuses == nil then txt('Asking the server...', C.muted); return; end
     local function questShown(e) return isJa() and J.questJa(log, e.id) or e.name; end
     local list = view('quests' .. log, cat[log] or {}, J.searchText(S.questFind), function(e)
         return S.questShow == 0 or (statuses[e.id] or 0) == S.questShow - 1;
@@ -2527,10 +2466,10 @@ local function questsTab()
         local op = queued(qk);
         local name = questShown(e);
         txt(name, now == 2 and C.text or (now == 1 and C.accent or C.muted));
-        if op then same(); tag(L('pending', '予定'), 'pend'); end
+        if op then same(); tag('pending', 'pend'); end
         flowStart();
         for _, st in ipairs(QUEST_STATES) do
-            local label = L(st[2], st[4]);
+            local label = st[2];
             flow(buttonW(label));
             local kind = (op and op.value == st[1]) and 'pend' or (now == st[3] and 'on' or 'ghost');
             if button(label .. '##xifedit_q' .. log .. '_' .. e.id .. st[1], kind) then
@@ -2538,8 +2477,7 @@ local function questsTab()
                     unqueue(qk);
                 else
                     enqueue({ key = qk, value = st[1], action = string.format('quest %d %d %s', log, e.id, st[1]),
-                              title = L("Quest '" .. name .. "' -> " .. st[2]:lower(),
-                                        'クエスト「' .. name .. '」→ ' .. st[4]) });
+                              title = "Quest '" .. name .. "' -> " .. st[2]:lower() });
                 end
             end
         end
@@ -2586,12 +2524,12 @@ function J.missionShown(log, st)
 end
 
 function J.nationName(i)
-    return L(NATION_NAMES[i], J.NATION_NAMES_JA[i]);
+    return G(NATION_NAMES[i], J.NATION_NAMES_JA[i]);
 end
 
 local function missionsTab()
     local n = S.nation;
-    heading(L('Nation & missions', '所属国・ミッション'));
+    heading('Nation & missions');
     if n == nil then
         wrapped(J.tooOld(), C.bad);
         return;
@@ -2599,7 +2537,7 @@ local function missionsTab()
     local natOp = queued('nation');
     card('##xifedit_nationcard', 3, function()
         flowStart();
-        local allegL = L('Allegiance', '所属国');
+        local allegL = 'Allegiance';
         flow(textW(allegL));
         txt(allegL);
         for i = 0, 2 do
@@ -2610,29 +2548,24 @@ local function missionsTab()
                     unqueue('nation');
                 else
                     enqueue({ key = 'nation', value = i, action = 'nation ' .. i,
-                              title = L('Allegiance ' .. (NATION_NAMES[n.nation] or '?') .. ' -> ' .. NATION_NAMES[i],
-                                        '所属国 ' .. (J.NATION_NAMES_JA[n.nation] or '?') .. ' → ' .. J.NATION_NAMES_JA[i]),
-                              auto = { L('Rank points reset to 0; expeditionary force insignias taken away.',
-                                         'ランクポイントを0に戻し、遠征軍の徽章を返す') },
-                              note = L('Only between missions, as in the game. The gil the game charges is not charged.',
-                                       'ゲームと同じく、ミッションを受けていないときだけです。ゲームで払うギルはかかりません。') });
+                              title = 'Allegiance ' .. (J.nationName(n.nation) or '?') .. ' -> ' .. J.nationName(i),
+                              auto = { 'Rank points reset to 0; expeditionary force insignias taken away.' },
+                              note = 'Only between missions, as in the game. The gil the game charges is not charged.' });
                 end
             end
         end
-        wrapped(L(string.format("Ranks: San d'Oria %d, Bastok %d, Windurst %d. Rank points %s.", n.ranks[0] or 1,
-            n.ranks[1] or 1, n.ranks[2] or 1, comma(n.points or 0)),
-            string.format('ランク：サンドリア %d、バストゥーク %d、ウィンダス %d。ランクポイント %s。', n.ranks[0] or 1,
-            n.ranks[1] or 1, n.ranks[2] or 1, comma(n.points or 0))), C.muted);
+        wrapped(string.format('Ranks: %s %d, %s %d, %s %d. Rank points %s.', J.nationName(0), n.ranks[0] or 1,
+            J.nationName(1), n.ranks[1] or 1, J.nationName(2), n.ranks[2] or 1, comma(n.points or 0)), C.muted);
     end);
 
     imgui.Spacing();
-    subheading(L('Fame', '名声'));
+    subheading('Fame');
     local lvlW = textW('9') + 2 * frameH() + 2 * PAD_X + 16;
     flowStart();
     for _, a in ipairs(FAME_AREAS) do
         local f = n.fame[a[1]] or { points = 0, level = 1 };
         local key = 'fame:' .. a[1];
-        local area = L(a[2], J.FAME_AREAS_JA[a[1]]);
+        local area = G(a[2], J.FAME_AREAS_JA[a[1]]);
         S.edit.fame[a[1]] = S.edit.fame[a[1]] or { f.level };
         local buf = S.edit.fame[a[1]];
         flow(textW(area) + GAP + lvlW);
@@ -2645,54 +2578,47 @@ local function missionsTab()
                 unqueue(key);
             else
                 enqueue({ key = key, value = buf[1], action = 'fame ' .. a[1] .. ' ' .. buf[1],
-                          title = L(area .. ' fame level ' .. f.level .. ' -> ' .. buf[1],
-                                    area .. 'の名声レベル ' .. f.level .. ' → ' .. buf[1]) });
+                          title = area .. ' fame level ' .. f.level .. ' -> ' .. buf[1] });
             end
         end
         imgui.PopItemWidth();
     end
-    wrapped(L('Levels 1 to 9. Jeuno and Selbina / Rabao follow the three nations.',
-        'レベル1〜9。ジュノとセルビナ／ラバオの名声は三国の名声から決まります。'), C.muted);
+    wrapped('Levels 1 to 9. Jeuno and Selbina / Rabao follow the three nations.', C.muted);
 
     imgui.Spacing();
-    subheading(L('Missions', 'ミッション'));
+    subheading('Missions');
     if S.missionLog == nil then S.missionLog = n.nation; end
     flowStart();
     for _, l in ipairs(MISSION_LOGS) do
         if logInEra(l) then
-            local name = L(l[2], J.MISSION_LOGS_JA[l[1]]);
+            local name = G(l[2], J.MISSION_LOGS_JA[l[1]]);
             flow(buttonW(name));
             if button(name .. '##xifedit_ml' .. l[1], S.missionLog == l[1] and 'on' or nil) then S.missionLog = l[1]; end
         end
     end
     local log = S.missionLog;
-    local logName = L(MISSION_LOGS[log + 1][2], J.MISSION_LOGS_JA[log]);
+    local logName = G(MISSION_LOGS[log + 1][2], J.MISSION_LOGS_JA[log]);
     local key = 'missions:' .. log;
     want(key, 'missions ' .. log);
     if log <= 2 and log ~= n.nation then
-        wrapped(L('You serve ' .. (NATION_NAMES[n.nation] or 'no nation') .. ": only its own nation's missions can be " ..
-            'done. Change allegiance above first (it can go in the same Apply).',
-            '所属国は' .. (J.NATION_NAMES_JA[n.nation] or 'なし') .. 'です。ミッションは所属国のものしか進められません。' ..
-            '先に上で所属国を変えてください（同じ「書き込む」でまとめて送れます）。'), C.muted);
+        wrapped('You serve ' .. (J.nationName(n.nation) or 'no nation') .. ": only its own nation's missions can be " ..
+            'done. Change allegiance above first (it can go in the same Apply).', C.muted);
     end
-    wrapped(L('"Done through" flags the missions before it done and the ones after it not done, as in the desktop app; ' ..
+    wrapped('"Done through" flags the missions before it done and the ones after it not done, as in the desktop app; ' ..
         "a nation's rank and the titles come with them. Mission key items are not given or taken: give the ones you " ..
-        'want in Key items.',
-        'デスクトップアプリと同じく、「ここまで完了」はそれより前のミッションを完了に、後のミッションを未完了にします。' ..
-        '国のランクと称号も合わせて変わります。ミッションのだいじなものは渡しも消しもしません。必要なものは' ..
-        '「だいじなもの・称号」で渡してください。'), C.muted);
+        'want in Key items.', C.muted);
     local steps = S.q[key];
-    if steps == nil then txt(L('Asking the server...', 'サーバーに問い合わせ中…'), C.muted); return; end
+    if steps == nil then txt('Asking the server...', C.muted); return; end
     local mk = 'missions:' .. log;
     local op = queued(mk);
-    local throughL = L('Done through here', 'ここまで完了');
+    local throughL = 'Done through here';
     local x0, w = cursorX(), avail();
-    txt(L('None done', '未着手'), C.muted);
+    txt('None done', C.muted);
     atRight(x0, w, buttonW(throughL));
     if button(throughL .. '##xifedit_m' .. log .. '_0', (op and op.value == 0) and 'pend' or 'ghost') then
         if op and op.value == 0 then unqueue(mk); else
             enqueue({ key = mk, value = 0, action = 'missions ' .. log .. ' 0',
-                      title = L('No ' .. MISSION_LOGS[log + 1][2] .. ' missions done', logName .. 'のミッション → 未着手') });
+                      title = 'No ' .. logName .. ' missions done' });
         end
     end
     imgui.Separator();
@@ -2701,14 +2627,13 @@ local function missionsTab()
         x0, w = cursorX(), avail();
         local name = J.missionShown(log, st);
         txt(st.number .. '  ' .. name, st.done and C.text or C.muted);
-        if st.done then same(); tag(L('done', '完了'), 'sub'); end
-        if op and op.value == i then same(); tag(L('pending', '予定'), 'pend'); end
+        if st.done then same(); tag('done', 'sub'); end
+        if op and op.value == i then same(); tag('pending', 'pend'); end
         atRight(x0, w, buttonW(throughL));
         if button(throughL .. '##xifedit_m' .. log .. '_' .. i, (op and op.value == i) and 'pend' or 'ghost') then
             if op and op.value == i then unqueue(mk); else
                 enqueue({ key = mk, value = i, action = 'missions ' .. log .. ' ' .. i,
-                          title = L(MISSION_LOGS[log + 1][2] .. ' missions done through ' .. st.number .. ' ' .. st.name,
-                                    logName .. 'のミッション → ' .. st.number .. '「' .. name .. '」まで完了') });
+                          title = logName .. ' missions done through ' .. st.number .. ' ' .. name });
             end
         end
         imgui.Separator();
@@ -2720,9 +2645,9 @@ function J.kiJa(id) return J.jaString('keyitems.names', id); end
 function J.titleJa(id) return J.jaString('titles', id); end
 
 local function kisTab()
-    heading(L('Key items & titles', 'だいじなもの・称号'));
+    heading('Key items & titles');
     flowStart();
-    for _, v in ipairs({ { 'kis', L('Key items', 'だいじなもの') }, { 'titles', L('Titles', '称号') } }) do
+    for _, v in ipairs({ { 'kis', 'Key items' }, { 'titles', 'Titles' } }) do
         flow(buttonW(v[2]));
         if button(v[2] .. '##xifedit_kv' .. v[1], S.kiView == v[1] and 'on' or nil) then S.kiView = v[1]; end
     end
@@ -2730,17 +2655,16 @@ local function kisTab()
     if S.kiView == 'kis' then
         local cat = readEnum('scripts\\enum\\key_item.codegen.lua');
         if cat == nil then
-            wrapped(L("The world's key item list (server/scripts/enum/key_item.codegen.lua) can't be read here.",
-                'ワールドのだいじなもの一覧（server/scripts/enum/key_item.codegen.lua）を読み込めません。'), C.bad);
+            wrapped("The world's key item list (server/scripts/enum/key_item.codegen.lua) can't be read here.", C.bad);
             return;
         end
         want('kis', 'kis');
         flowStart();
         searchBox('##xifedit_kifind', S.kiFind);
-        local heldL = L('Held only', '所持しているものだけ');
+        local heldL = 'Held only';
         flow(checkboxW(heldL)); imgui.Checkbox(heldL .. '##xifedit_kih', S.kiHeld);
         local held = S.q.kis;
-        if held == nil then txt(L('Asking the server...', 'サーバーに問い合わせ中…'), C.muted); return; end
+        if held == nil then txt('Asking the server...', C.muted); return; end
         local list = view('kis', cat.list, J.searchText(S.kiFind), function(e)
             return not S.kiHeld[1] or held[e.id] == true;
         end, tostring(held) .. tostring(S.kiHeld[1]), function(e) return J.kiJa(e.id); end, true);
@@ -2751,18 +2675,17 @@ local function kisTab()
             local has = held[e.id] == true;
             local key = 'ki:' .. e.id;
             local op = queued(key);
-            local label = has and L('Take away', '削除') or L('Give', '入手');
+            local label = has and 'Take away' or 'Give';
             local name = isJa() and J.kiJa(e.id) or e.name;
             local x0, w = cursorX(), avail();
             txt(name, has and C.text or C.muted);
-            if has then same(); tag(L('held', '所持'), 'sub'); end
-            if op then same(); tag(L('pending', '予定'), 'pend'); end
+            if has then same(); tag('held', 'sub'); end
+            if op then same(); tag('pending', 'pend'); end
             atRight(x0, w, buttonW(label));
             if button(label .. '##xifedit_ki' .. e.id, op and 'pend' or (has and 'ghost' or nil)) then
                 if op then unqueue(key); else
                     enqueue({ key = key, action = 'ki ' .. e.id .. (has and ' off' or ' on'),
-                              title = L((has and 'Take away ' or 'Give ') .. name,
-                                        'だいじなもの「' .. name .. '」を' .. (has and '削除' or '入手')) });
+                              title = (has and 'Take away ' or 'Give ') .. name });
                 end
             end
         end
@@ -2771,27 +2694,26 @@ local function kisTab()
 
     local cat = readEnum('scripts\\enum\\title.codegen.lua');
     if cat == nil then
-        wrapped(L("The world's title list (server/scripts/enum/title.codegen.lua) can't be read here.",
-            'ワールドの称号一覧（server/scripts/enum/title.codegen.lua）を読み込めません。'), C.bad);
+        wrapped("The world's title list (server/scripts/enum/title.codegen.lua) can't be read here.", C.bad);
         return;
     end
     want('titles', 'titles');
     local got = S.q.titles;
     local function titleShown(e) return isJa() and J.titleJa(e.id) or e.name; end
     if got and got.cur and cat.byId[got.cur] then
-        txt(L('Shown title', '表示中の称号')); same(); txt(titleShown(cat.byId[got.cur]), C.accent);
+        txt('Shown title'); same(); txt(titleShown(cat.byId[got.cur]), C.accent);
     end
     flowStart();
     searchBox('##xifedit_titlefind', S.titleFind);
-    local earnedL = L('Earned only', '獲得済みだけ');
+    local earnedL = 'Earned only';
     flow(checkboxW(earnedL)); imgui.Checkbox(earnedL .. '##xifedit_te', S.titleEarned);
-    if got == nil then txt(L('Asking the server...', 'サーバーに問い合わせ中…'), C.muted); return; end
+    if got == nil then txt('Asking the server...', C.muted); return; end
     local list = view('titles', cat.list, J.searchText(S.titleFind), function(e)
         return not S.titleEarned[1] or got[e.id] == true;
     end, tostring(got) .. tostring(S.titleEarned[1]), function(e) return J.titleJa(e.id); end, true);
     shownCount(#list);
     imgui.Separator();
-    local earnL, showL = L('Earn', '獲得'), L('Show', '表示');
+    local earnL, showL = 'Earn', 'Show';
     for i = 1, math.min(#list, SHOW_MOST) do
         local e = list[i];
         local earned, shown = got[e.id] == true, got.cur == e.id;
@@ -2800,15 +2722,15 @@ local function kisTab()
         local name = titleShown(e);
         local x0, w = cursorX(), avail();
         txt(name, earned and C.text or C.muted);
-        if shown then same(); tag(L('shown', '表示中'), 'main'); elseif earned then same(); tag(L('earned', '獲得済み'), 'sub'); end
-        if op then same(); tag(L('pending', '予定'), 'pend'); end
+        if shown then same(); tag('shown', 'main'); elseif earned then same(); tag('earned', 'sub'); end
+        if op then same(); tag('pending', 'pend'); end
         local bw = (earned and 0 or (buttonW(earnL) + GAP)) + buttonW(showL);
         atRight(x0, w, bw);
         if not earned then
             if button(earnL .. '##xifedit_te' .. e.id, (op and op.value == 'earn') and 'pend' or 'ghost') then
                 if op then unqueue(key); else
                     enqueue({ key = key, value = 'earn', action = 'title ' .. e.id .. ' earn',
-                              title = L('Earn the title ' .. name, '称号「' .. name .. '」を獲得') });
+                              title = 'Earn the title ' .. name });
                 end
             end
             same();
@@ -2818,8 +2740,8 @@ local function kisTab()
         elseif button(showL .. '##xifedit_ts' .. e.id, (op and op.value == 'show') and 'pend' or 'ghost') then
             if op and op.value == 'show' then unqueue(key); else
                 enqueue({ key = key, value = 'show', action = 'title ' .. e.id .. ' show',
-                          title = L('Show the title ' .. name, '称号「' .. name .. '」を表示'),
-                          auto = (not earned) and { L('Earned first.', '先に獲得する') } or nil });
+                          title = 'Show the title ' .. name,
+                          auto = (not earned) and { 'Earned first.' } or nil });
             end
         end
     end
@@ -3003,46 +2925,44 @@ local function numberBox(id, key, now, lo, hi, step, width, make)
     imgui.PopItemWidth();
 end
 
--- a list of things to open (warps, attachments): each with Open, and Open all. ja: the Japanese words, { title (the
--- list), what (the thing, for Pending changes; title if none), verb (登録, 開通, 解放), on (the tag of one done) }
-local function openList(title, id, entries, verb, action, ja)
+-- a list of things to open (warps, attachments): each with Open, and Open all. jaTitle: the game's Japanese name of
+-- the list (what Japanese players call these warps)
+local function openList(title, id, entries, verb, action, jaTitle)
     local open = S.openLists[id];
     local got = 0;
     for _, e in ipairs(entries) do if e.on then got = got + 1; end end
     local x0, w = cursorX(), avail();
-    local what = ja.what or ja.title;
-    if imgui.Selectable(string.format('%s %s  %d/%d##xifedit_ol%s', open and 'v' or '>', L(title, ja.title), got, #entries, id),
+    if imgui.Selectable(string.format('%s %s  %d/%d##xifedit_ol%s', open and 'v' or '>', G(title, jaTitle), got, #entries, id),
             false) then
         S.openLists[id] = not open;
     end
     if got < #entries then
         local key = id .. ':all';
         local op = queued(key);
-        local allL = L(verb .. ' all', 'すべて' .. ja.verb);
+        local allL = verb .. ' all';
         same();
         atRight(x0, w, buttonW(allL));
         if button(allL .. '##xifedit_all' .. id, op and 'pend' or 'ghost') then
             if op then unqueue(key); else
                 enqueue({ key = key, action = action .. ' all on',
-                          title = L(verb .. ' all ' .. title:lower(), what .. 'をすべて' .. ja.verb) });
+                          title = verb .. ' all ' .. G(title:lower(), jaTitle) });
             end
         end
     end
     if not open then return; end
-    local verbL = L(verb, ja.verb);
     for _, e in ipairs(entries) do
         local key = id .. ':' .. e.key;
         local op = queued(key);
         local ex, ew = cursorX(), avail();
         txt('   ' .. e.name, e.on and C.text or C.muted);
-        if e.on then same(); tag(L(verb:lower() == 'unlock' and 'unlocked' or 'open', ja.on), 'sub'); end
-        if op then same(); tag(L('pending', '予定'), 'pend'); end
+        if e.on then same(); tag(verb:lower() == 'unlock' and 'unlocked' or 'open', 'sub'); end
+        if op then same(); tag('pending', 'pend'); end
         if not e.on then
-            atRight(ex, ew, buttonW(verbL));
-            if button(verbL .. '##xifedit_o' .. id .. e.key, op and 'pend' or nil) then
+            atRight(ex, ew, buttonW(verb));
+            if button(verb .. '##xifedit_o' .. id .. e.key, op and 'pend' or nil) then
                 if op then unqueue(key); else
                     enqueue({ key = key, action = action .. ' ' .. e.key .. ' on',
-                              title = L(verb .. ' ' .. e.name, what .. 'を' .. ja.verb .. '：' .. e.name) });
+                              title = verb .. ' ' .. e.name });
                 end
             end
         end
@@ -3050,100 +2970,94 @@ local function openList(title, id, entries, verb, action, ja)
 end
 
 local function unlocksTab()
-    heading(L('Points & unlocks', 'ポイント・各種解放'));
+    heading('Points & unlocks');
     want('unlocks', 'unlocks');
     local u = S.q.unlocks;
-    if u == nil then txt(L('Asking the server...', 'サーバーに問い合わせ中…'), C.muted); return; end
+    if u == nil then txt('Asking the server...', C.muted); return; end
     local ft, pt = u.ft or {}, u.pt or {};
     local numW = textW('9999999') + 2 * frameH() + 2 * PAD_X + 16;
 
-    subheading(L('Points', 'ポイント'));
+    subheading('Points');
     for _, p in ipairs(POINTS) do
         if eraOn(p[3]) and pt[p[1]] ~= nil then
             local x0, w = cursorX(), avail();
-            local name = L(p[2], J.POINTS_JA[p[1]]);
+            local name = G(p[2], J.POINTS_JA[p[1]]);
             txt(name, queued('pt:' .. p[1]) and C.pendText or C.text);
             atRight(x0, w, numW);
             numberBox('pt_' .. p[1], 'pt:' .. p[1], pt[p[1]], 0, 9999999, 100, numW, function(v)
                 return { key = 'pt:' .. p[1], value = v, action = 'points ' .. p[1] .. ' ' .. v,
-                         title = name .. ' ' .. comma(pt[p[1]]) .. L(' -> ', ' → ') .. comma(v) };
+                         title = name .. ' ' .. comma(pt[p[1]]) .. ' -> ' .. comma(v) };
             end);
         end
     end
     do
         local x0, w = cursorX(), avail();
-        local meritL = L('Unspent merit points', '未使用のメリットポイント');
+        local meritL = 'Unspent merit points';
         txt(meritL, queued('merits') and C.pendText or C.text);
         atRight(x0, w, numW);
         numberBox('merits', 'merits', ft.merits or 0, 0, ft.meritmax or 30, 1, numW, function(v)
-            return { key = 'merits', value = v, action = 'merits ' .. v, title = meritL .. L(' -> ', ' → ') .. v,
-                     note = L('Merit points are earned at the level cap; spend them in the game.',
-                              'メリットポイントはレベル上限で貯まります。割り振りはゲーム内で行ってください。') };
+            return { key = 'merits', value = v, action = 'merits ' .. v, title = meritL .. ' -> ' .. v,
+                     note = 'Merit points are earned at the level cap; spend them in the game.' };
         end);
     end
 
     imgui.Spacing();
-    subheading(L('Bags', '収納'));
+    subheading('Bags');
     do
         local x0, w = cursorX(), avail();
-        txt(L(string.format('Gobbiebag parts (inventory %d slots)', ft.inv or 0),
-              string.format('ゴブリンのかばん（かばん %d枠）', ft.inv or 0)), queued('gobbie') and C.pendText or C.text);
+        txt(string.format('Gobbiebag parts (inventory %d slots)', ft.inv or 0), queued('gobbie') and C.pendText or C.text);
         atRight(x0, w, numW);
         numberBox('gobbie', 'gobbie', ft.gobbie or 0, 0, 10, 1, numW, function(v)
             return { key = 'gobbie', value = v, action = 'gobbiebag ' .. v,
-                     title = L('Gobbiebag: ' .. (v > 0 and ('Parts 1-' .. v .. ' complete') or 'no part done'),
-                               'ゴブリンのかばん → ' .. (v > 0 and ('その1〜' .. v .. 'まで完了') or '未着手')),
-                     auto = { L('The inventory (and the Mog Satchel) grow to match.',
-                                'かばん（とモグサッチェル）の枠もそれに合わせて増減する') } };
+                     title = 'Gobbiebag: ' .. (v > 0 and ('Parts 1-' .. v .. ' complete') or 'no part done'),
+                     auto = { 'The inventory (and the Mog Satchel) grow to match.' } };
         end);
         if (ft.start or 0) >= 80 then
-            wrapped(L('This world starts every bag at ' .. ft.start .. ' slots, so the parts change only the quest log.',
-                'このワールドはどの収納も最初から' .. ft.start .. '枠なので、変わるのはクエストの記録だけです。'), C.muted);
+            wrapped('This world starts every bag at ' .. ft.start .. ' slots, so the parts change only the quest log.', C.muted);
         end
         x0, w = cursorX(), avail();
-        txt(L(string.format('Mog Sack slots (%s)', (ft.sack or 0) > 0 and 'bought' or 'not bought'),
-              string.format('モグサックの枠（%s）', (ft.sack or 0) > 0 and '購入済み' or '未購入')),
+        txt(string.format('Mog Sack slots (%s)', (ft.sack or 0) > 0 and 'bought' or 'not bought'),
             queued('sack') and C.pendText or C.text);
         atRight(x0, w, numW);
         numberBox('sack', 'sack', ft.sack or 0, 0, 80, 5, numW, function(v)
             if v > 0 and v < 30 then v = 30; end
             v = v - v % 5;
             return { key = 'sack', value = v, action = 'sack ' .. v,
-                     title = v > 0 and L('Mog Sack -> ' .. v .. ' slots', 'モグサック → ' .. v .. '枠')
-                         or L('Close the Mog Sack', 'モグサック → 未購入') };
+                     title = v > 0 and ('Mog Sack -> ' .. v .. ' slots')
+                         or 'Close the Mog Sack' };
         end);
     end
     if eraOn('TOAU') then
         local exp, now = ft.lexp or 0, ft.lnow or 0;
-        local text = exp == 0 and L('never opened', '未開設') or ((exp == -1 or exp < now) and L('lease run out', '契約切れ') or
-            (exp >= 2147483647 and L('leased for good', '無期限で契約中') or
-             L(math.floor((exp - now) / 86400) .. ' days left', '残り' .. math.floor((exp - now) / 86400) .. '日')));
-        local lockerL = L('Mog Locker: ', 'モグロッカー：');
+        local text = exp == 0 and 'never opened' or ((exp == -1 or exp < now) and 'lease run out' or
+            (exp >= 2147483647 and 'leased for good' or
+             (math.floor((exp - now) / 86400) .. ' days left')));
+        local lockerL = 'Mog Locker: ';
         flowStart();
         flow(textW(lockerL .. text));
         txt(lockerL .. text, queued('locker') and C.pendText or C.text);
         local op = queued('locker');
-        for _, st in ipairs({ { 'lease max', 'Lease for good', '無期限で契約' }, { 'lease 30', 'Lease 30 days', '30日間契約' },
-                              { 'expired', 'Run out', '契約切れにする' }, { 'closed', 'Close', '未開設に戻す' } }) do
-            local label = L(st[2], st[3]);
+        for _, st in ipairs({ { 'lease max', 'Lease for good' }, { 'lease 30', 'Lease 30 days' },
+                              { 'expired', 'Run out' }, { 'closed', 'Close' } }) do
+            local label = st[2];
             flow(buttonW(label));
             if button(label .. '##xifedit_lk' .. st[1], (op and op.value == st[1]) and 'pend' or 'ghost') then
                 if op and op.value == st[1] then unqueue('locker'); else
                     enqueue({ key = 'locker', value = st[1], action = 'locker ' .. st[1],
-                              title = L('Mog Locker: ' .. st[2]:lower(), 'モグロッカー → ' .. st[3]) });
+                              title = 'Mog Locker: ' .. st[2]:lower() });
                 end
             end
         end
         if exp ~= 0 then
             local aop = queued('lockacc');
             for i, a in ipairs({ { 'Al Zahbi only', 'アルザビのみ' }, { 'All areas', '全エリア' } }) do
-                local label = L(a[1], a[2]);
+                local label = G(a[1], a[2]);
                 flow(buttonW(label));
                 local mine = aop and aop.value == i - 1;
                 if button(label .. '##xifedit_la' .. i, mine and 'pend' or ((ft.lacc or 0) == i - 1 and 'on' or 'ghost')) then
                     if mine or (ft.lacc or 0) == i - 1 then unqueue('lockacc'); else
                         enqueue({ key = 'lockacc', value = i - 1, action = 'locker lease max ' .. (i - 1),
-                                  title = L('Mog Locker access: ' .. a[1]:lower(), 'モグロッカーの利用範囲 → ' .. a[2]) });
+                                  title = 'Mog Locker access: ' .. G(a[1]:lower(), a[2]) });
                     end
                 end
             end
@@ -3151,9 +3065,8 @@ local function unlocksTab()
     end
 
     imgui.Spacing();
-    subheading(L('Warps', 'ワープ'));
-    wrapped(L('Opened as the game opens them. Closing one again has no live counterpart: use the desktop app for that.',
-        'ゲームと同じ方法で開きます。閉じる操作はゲーム内にはないため、デスクトップアプリで行ってください。'), C.muted);
+    subheading('Warps');
+    wrapped('Opened as the game opens them. Closing one again has no live counterpart: use the desktop app for that.', C.muted);
     local nation = (S.nation and S.nation.nation) or 0;
     local outs = {};
     for r = 0, #OUTPOSTS - 1 do
@@ -3163,14 +3076,13 @@ local function unlocksTab()
         end
     end
     openList('Outposts (' .. (({ [0] = "San d'Oria", 'Bastok', 'Windurst' })[nation] or '?') .. ')', 'outpost', outs, 'Open',
-        'outpost', { title = 'アウトポストワープ（' .. (J.NATION_NAMES_JA[nation] or '?') .. '）', what = 'アウトポストワープ',
-                     verb = '開通', on = '開通済み' });
+        'outpost', 'アウトポストワープ (' .. (J.NATION_NAMES_JA[nation] or '?') .. ')');
     if eraOn('TOAU') then
         local runic = {};
         for n, name in ipairs(RUNIC_PORTALS) do
             runic[#runic + 1] = { key = tostring(n), name = J.placeName(name), on = bit.band(ft.runic or 0, bit.lshift(1, n)) ~= 0 };
         end
-        openList('Runic portals', 'runic', runic, 'Open', 'runic', { title = '移送の幻灯', verb = '登録', on = '登録済み' });
+        openList('Runic portals', 'runic', runic, 'Open', 'runic', '移送の幻灯');
     end
     local hps = {};
     for _, hp in ipairs(HOME_POINTS) do
@@ -3178,7 +3090,7 @@ local function unlocksTab()
             hps[#hps + 1] = { key = tostring(hp[1]), name = J.homePointName(hp[2]), on = (u.hp or {})[tostring(hp[1])] == true };
         end
     end
-    openList('Home Points', 'homepoint', hps, 'Open', 'homepoint', { title = 'ホームポイント', verb = '登録', on = '登録済み' });
+    openList('Home Points', 'homepoint', hps, 'Open', 'homepoint', 'ホームポイント');
     local sgs = {};
     for _, g in ipairs(SURVIVAL_GUIDES) do
         if eraOn(g[4]) then
@@ -3186,14 +3098,13 @@ local function unlocksTab()
             sgs[#sgs + 1] = { key = k, name = J.zoneName(g[3]), on = (u.sg or {})[k] == true };
         end
     end
-    openList('Survival Guides', 'guide', sgs, 'Open', 'guide', { title = 'サバイバルガイド', verb = '登録', on = '登録済み' });
+    openList('Survival Guides', 'guide', sgs, 'Open', 'guide', 'サバイバルガイド');
 
     if eraOn('TOAU') then
         imgui.Spacing();
-        subheading(L('Automaton attachments', 'オートマトンのアタッチメント'));
+        subheading('Automaton attachments');
         if (ft.pup or 0) == 0 then
-            wrapped(L("You aren't a Puppetmaster yet: unlocking needs Bypass.",
-                'まだからくり士を取得していないため、解放には「条件を無視」が必要です。'), C.muted);
+            wrapped("You aren't a Puppetmaster yet: unlocking needs Bypass.", C.muted);
         end
         local ats = {};
         for _, a in ipairs(ATTACHMENTS) do
@@ -3202,55 +3113,39 @@ local function unlocksTab()
                 ats[#ats + 1] = { key = tostring(a[1]), name = name, on = (u.at or {})[tostring(a[1])] == true };
             end
         end
-        openList('Attachments', 'attachment', ats, 'Unlock', 'attachment',
-            { title = 'アタッチメント', verb = '解放', on = '解放済み' });
+        openList('Attachments', 'attachment', ats, 'Unlock', 'attachment', 'アタッチメント');
     end
 end
 
--- { English title, English text, Japanese title, Japanese text }
+-- { title, text }
 local DESKTOP_ONLY = {
-    { 'Name, race, face and size', 'The game reads them only at log-in, so they change with the character logged out.',
-      '名前・種族・フェイス・サイズ', 'ゲームはログイン時にしか読み込まないため、ログアウトした状態で変えます。' },
+    { 'Name, race, face and size', 'The game reads them only at log-in, so they change with the character logged out.' },
     { 'Job levels other than your main job, and locking a job again',
-      'The server changes the level of the job you are on. Change jobs at your Mog House to set another one.',
-      'メインジョブ以外のレベル、ジョブを未取得に戻すこと',
-      'サーバーが変えられるのは今のジョブのレベルです。ほかのジョブはモグハウスでジョブを替えてから変えてください。' },
-    { 'Single merit upgrades', 'Set unspent merit points under Points & unlocks, then spend them at a moogle.',
-      'メリットポイントの個別の強化', '「ポイント・各種解放」で未使用のメリットポイントを設定し、モーグリで割り振ってください。' },
+      'The server changes the level of the job you are on. Change jobs at your Mog House to set another one.' },
+    { 'Single merit upgrades', 'Set unspent merit points under Points & unlocks, then spend them at a moogle.' },
     { 'The delivery box, one row at a time, mailing gil, and repairing its numbering',
-      'Collect all and mailing items work here (Bags, and Items & Gil).',
-      'ポストの1件ずつの操作、ギルの宅配、番号の修復',
-      '「すべて受け取る」とアイテムの宅配はここでもできます（「収納」と「アイテム・ギル」）。' },
-    { 'Closing warps and locking automaton attachments', 'They open here, but only the desktop app takes them back.',
-      'ワープを閉じること、アタッチメントを未解放に戻すこと', '開くのはここでもできますが、戻せるのはデスクトップアプリだけです。' },
-    { 'Taking back a quest that unlocked a job or support jobs', 'That would lock the job again.',
-      'ジョブやサポートジョブを取得したクエストを戻すこと', 'ジョブがまた未取得になるためです。' },
-    { 'Sending the character to its home point', 'For a character stuck where it can\'t move. Here, warp home the usual way.',
-      'ホームポイントへ戻す', '動けなくなったキャラクター向けです。ゲーム内では、いつもの方法でホームポイントへ戻ってください。' },
+      'Collect all and mailing items work here (Bags, and Items & Gil).' },
+    { 'Closing warps and locking automaton attachments', 'They open here, but only the desktop app takes them back.' },
+    { 'Taking back a quest that unlocked a job or support jobs', 'That would lock the job again.' },
+    { 'Sending the character to its home point', 'For a character stuck where it can\'t move. Here, warp home the usual way.' },
     { 'Backups', 'The desktop app keeps one before every save, and puts them back. This window makes none: back up ' ..
-      'with the desktop app or the launcher before big changes.',
-      'バックアップ', 'デスクトップアプリは保存のたびにバックアップを取り、復元もできます。このウィンドウはバックアップを' ..
-      '取りません。大きな変更の前に、デスクトップアプリかランチャーでバックアップしてください。' },
+      'with the desktop app or the launcher before big changes.' },
 };
 
 local function desktopTab()
-    heading(L('Desktop app only', 'デスクトップアプリのみ'));
-    wrapped(L('These change with the character logged out, in the XI Forever Character Editor on this PC.',
-        '次の項目は、キャラクターをログアウトした状態で、この PC の XI Forever キャラクターエディターで変えます。'), C.muted);
+    heading('Desktop app only');
+    wrapped('These change with the character logged out, in the XI Forever Character Editor on this PC.', C.muted);
     for _, row in ipairs(DESKTOP_ONLY) do
         imgui.Spacing();
-        txt(L(row[1], row[3]));
-        wrapped(L(row[2], row[4]), C.muted);
+        txt(row[1]);
+        wrapped(row[2], C.muted);
     end
 end
 
-local TABS = { { 'jobs', 'Jobs', jobsTab, 'ジョブ' }, { 'items', 'Items & Gil', itemsTab, 'アイテム・ギル' },
-               { 'bags', 'Bags', bagsTab, '収納' }, { 'spells', 'Spells', spellsTab, '魔法' },
-               { 'skills', 'Skills', skillsTab, 'スキル' }, { 'quests', 'Quests', questsTab, 'クエスト' },
-               { 'missions', 'Nation & missions', missionsTab, '所属国・ミッション' },
-               { 'kis', 'Key items & titles', kisTab, 'だいじなもの・称号' },
-               { 'unlocks', 'Points & unlocks', unlocksTab, 'ポイント・各種解放' },
-               { 'desktop', 'Desktop app only', desktopTab, 'デスクトップアプリのみ' } };
+local TABS = { { 'jobs', 'Jobs', jobsTab }, { 'items', 'Items & Gil', itemsTab }, { 'bags', 'Bags', bagsTab },
+               { 'spells', 'Spells', spellsTab }, { 'skills', 'Skills', skillsTab }, { 'quests', 'Quests', questsTab },
+               { 'missions', 'Nation & missions', missionsTab }, { 'kis', 'Key items & titles', kisTab },
+               { 'unlocks', 'Points & unlocks', unlocksTab }, { 'desktop', 'Desktop app only', desktopTab } };
 
 -------------------------------------------------------------------------------- the language switch
 -- The choice is kept in <Ashita>\config\addons\xifedit\lang.txt; with none yet, the desktop app's
@@ -3259,9 +3154,8 @@ local TABS = { { 'jobs', 'Jobs', jobsTab, 'ジョブ' }, { 'items', 'Items & Gil
 -- Japanese can't be picked.
 local LANG = {
     FONTS = { 'meiryo.ttc', 'YuGothM.ttc', 'msgothic.ttc' },
-    WHY = 'Japanese needs a Japanese font (meiryo.ttc, YuGothM.ttc or msgothic.ttc in Windows\\Fonts), and none ' ..
-        'could be loaded: the window stays in English.',
-    WHY_JA = '日本語フォント（Windows\\Fonts の meiryo.ttc、YuGothM.ttc、msgothic.ttc）を読み込めないため、英語で表示します。',
+    WHY = 'Japanese game names need a Japanese font (meiryo.ttc, YuGothM.ttc or msgothic.ttc in Windows\\Fonts), and ' ..
+        'none could be loaded: they stay in English.',
 };
 
 function LANG.folder()
@@ -3330,7 +3224,6 @@ function LANG.set(code)
     if code == 'ja' and not S.font then
         S.langWhy = true;
         print(LANG.WHY);
-        print(J.toChat(LANG.WHY_JA));
         return false;
     end
     S.langWhy = nil;
@@ -3352,12 +3245,10 @@ function LANG.withFont(push, fn)
 end
 
 -------------------------------------------------------------------------------- the window
-J.STATUS_JA = { ['Not asked yet'] = '未接続', ['Connected'] = '接続済み', ['Refused'] = '拒否されました',
-    ['Server module too old'] = 'サーバーモジュールが古い', ['No answer'] = '応答なし' };
 
 local function header()
     flowStart();
-    local title = L(' Character Editor', ' キャラクターエディター');
+    local title = ' Character Editor';
     flow(textW('XI Forever' .. title) * 1.2);
     fontScale(1.2);
     txt('XI Forever', C.accent); same(0); txt(title);
@@ -3376,27 +3267,25 @@ local function header()
     local function addPill(label, kind) flow(textW(label) + 16); pill(label, kind); end
     if S.isLocal then
         local status = S.status or 'Not asked yet';
-        addPill(S.refused and L('Refused', '拒否されました') or (S.server and L('Your world on this PC', 'この PC の自分のワールド')
-                or L(status, J.STATUS_JA[status] or status)), S.refused and 'bad' or (S.server and 'ok' or 'warn'));
+        addPill(S.refused and 'Refused' or (S.server and 'Your world on this PC'
+                or status), S.refused and 'bad' or (S.server and 'ok' or 'warn'));
         if S.server and S.server.version and S.server.version ~= addon.version then
             -- the two halves come as one version: an older world half misses what this add-on asks for
-            addPill(L('World has v' .. S.server.version .. ': restart the world',
-                      'ワールドは v' .. S.server.version .. '：ワールドを再起動してください'), 'warn');
+            addPill('World has v' .. S.server.version .. ': restart the world', 'warn');
         end
         if S.char then
             local sub = S.char.sub ~= '-' and S.char.sub or '';
-            addPill(L(string.format('%s  %s%d/%s%d  -  cap %d', S.char.name, S.char.main, S.char.mlvl, sub, S.char.slvl, S.char.cap),
-                string.format('%s  %s%d/%s%d  ・  レベル上限 %d', S.char.name, J.jobShort(S.char.main), S.char.mlvl,
-                    sub ~= '' and J.jobShort(sub) or '', S.char.slvl, S.char.cap)));
+            addPill(string.format('%s  %s%d/%s%d  -  cap %d', S.char.name, J.jobShort(S.char.main), S.char.mlvl,
+                sub ~= '' and J.jobShort(sub) or '', S.char.slvl, S.char.cap));
         end
-        if S.busy then addPill(L('Asking the server...', 'サーバーに問い合わせ中…'), 'warn');
+        if S.busy then addPill('Asking the server...', 'warn');
         elseif S.server then
-            local refresh = L('Refresh', '再読み込み');
+            local refresh = 'Refresh';
             flow(buttonW(refresh));
             if button(refresh .. '##xifedit_refresh') then S.result = nil; ask('hello'); end
         end
     else
-        addPill(L('Not available here', 'ここでは使えません'), 'bad');
+        addPill('Not available here', 'bad');
     end
     if S.langWhy then wrapped(LANG.WHY, C.warn); end
 end
@@ -3407,16 +3296,15 @@ local function nav()
         styled({ { 'ImGuiCol_Button', on and C.panel2 or C.none }, { 'ImGuiCol_ButtonHovered', C.panel },
                  { 'ImGuiCol_Border', on and C.line or C.none }, { 'ImGuiCol_Text', on and C.text or C.muted } },
                { { 'ImGuiStyleVar_ButtonTextAlign', { 0, 0.5 } }, { 'ImGuiStyleVar_FramePadding', { 10, 8 } } }, function()
-            if imgui.Button(L(t[2], t[4]) .. '##xifedit_tab' .. t[1], { -1, 0 }) then S.tab = t[1]; end
+            if imgui.Button(t[2] .. '##xifedit_tab' .. t[1], { -1, 0 }) then S.tab = t[1]; end
         end);
     end
 end
 
 local function pending()
-    heading(L('Pending changes', '変更予定'));
+    heading('Pending changes');
     if #S.queue == 0 then
-        wrapped(L('Nothing yet. Changes you make wait here until you Apply them.',
-            'まだありません。変更は「書き込む」を押すまで、ここで待ちます。'), C.muted);
+        wrapped('Nothing yet. Changes you make wait here until you Apply them.', C.muted);
     end
     for i, op in ipairs(S.queue) do
         local x0, w = cursorX(), avail();
@@ -3430,26 +3318,24 @@ local function pending()
         end
         imgui.Indent(16);
         for _, line in ipairs(op.auto or {}) do
-            txt(L('auto', '自動'), C.auto); same(); wrapped(line);
+            txt('auto', C.auto); same(); wrapped(line);
         end
         if op.note then wrapped(op.note, C.muted); end
         if op.ok == false and op.answer then wrapped(op.answer, C.bad); end
         if op.ok == false and op.bypass and not S.applying then
-            if button(L('Bypass', '条件を無視') .. '##xifedit_byp' .. i, 'pend') then bypass(op); end
+            if button('Bypass##xifedit_byp' .. i, 'pend') then bypass(op); end
         end
         imgui.Unindent(16);
     end
     imgui.Spacing();
-    wrapped(L('Each change is sent top to bottom when you Apply. The server checks each one again; an error stops the ' ..
-        'rest, so you can fix it or take it off.',
-        '「書き込む」を押すと、上から順に1つずつ送ります。サーバーがそれぞれをもう一度確かめ、エラーがあるとそこで止まります。' ..
-        '直すか予定から外してから、もう一度書き込んでください。'), C.muted);
+    wrapped('Each change is sent top to bottom when you Apply. The server checks each one again; an error stops the ' ..
+        'rest, so you can fix it or take it off.', C.muted);
     imgui.Spacing();
     local x0, w = cursorX(), avail();
-    local clearL = L('Clear', 'クリア');
+    local clearL = 'Clear';
     if S.applying or #S.queue == 0 then disabledButton(clearL);
     elseif button(clearL .. '##xifedit_clear', 'ghost') then S.queue = {}; end
-    local label = S.applying and L('Applying...', '書き込み中…') or L('Apply', '書き込む');
+    local label = S.applying and 'Applying...' or 'Apply';
     atRight(x0, w, buttonW(label));
     if S.applying then disabledButton(label);
     elseif #S.queue == 0 or S.busy then disabledButton(label);
@@ -3457,7 +3343,7 @@ local function pending()
 
     if S.applied and #S.applied > 0 then
         imgui.Spacing();
-        subheading(L('Last applied', '前回の書き込み'));
+        subheading('Last applied');
         for _, a in ipairs(S.applied) do
             wrapped(a.text, a.ok and C.ok or C.bad);
         end
@@ -3468,25 +3354,25 @@ end
 local function body()
     local total, h = avail();
     local navW = 0;
-    for _, t in ipairs(TABS) do navW = math.max(navW, buttonW(L(t[2], t[4])) + 24); end
+    for _, t in ipairs(TABS) do navW = math.max(navW, buttonW(t[2]) + 24); end
     region('##xifedit_nav', navW, h, false, nav);
     same();
     local w = avail();
     local pendW = math.min(420, math.max(260, total * 0.27));
     styled({ { 'ImGuiCol_ChildBg', C.panel } }, { { 'ImGuiStyleVar_WindowPadding', { 18, 16 } } }, function()
         region('##xifedit_panel', math.max(300, w - pendW - GAP), h, true, function()
-            local again = L('Ask again', 'もう一度問い合わせる') .. '##xifedit_again';
+            local again = 'Ask again##xifedit_again';
             if not S.isLocal then
-                heading(L('Not available here', 'ここでは使えません'));
-                wrapped(L(S.why, S.whyJa), C.bad);
+                heading('Not available here');
+                wrapped(S.why, C.bad);
             elseif S.refused then
-                heading(L('The server refused', 'サーバーが拒否しました'));
+                heading('The server refused');
                 wrapped(S.refused, C.bad);
                 if button(again) then S.refused = nil; ask('hello'); end
             elseif S.char == nil or S.rules == nil then
-                heading(L('Connecting', '接続中'));
-                txt(S.busy and L('Asking your world\'s server...', 'ワールドのサーバーに問い合わせ中…')
-                    or L('No answer yet.', 'まだ応答がありません。'), C.muted);
+                heading('Connecting');
+                txt(S.busy and 'Asking your world\'s server...'
+                    or 'No answer yet.', C.muted);
                 if not S.busy and button(again) then ask('hello'); end
             else
                 for _, t in ipairs(TABS) do
@@ -3508,12 +3394,12 @@ local function draw()
     local font = S.lang == 'ja' and S.font ~= nil and pcall(function() imgui.PushFont(S.font, imgui.GetFontSize()); end);
     local n = push(WINDOW_COLORS, WINDOW_VARS);
     -- (### keeps one window, its place and size, in both languages)
-    local shown = imgui.Begin(L('XI Forever Character Editor', 'XI Forever キャラクターエディター') .. '###xifedit', S.open,
+    local shown = imgui.Begin('XI Forever Character Editor###xifedit', S.open,
         rawget(_G, 'ImGuiWindowFlags_NoCollapse') or 0);
     local ok, err = true, nil;
     if shown then
         ok, err = pcall(function()
-            if S.drawError then wrapped(L('Window error: ', 'ウィンドウのエラー：') .. S.drawError, C.bad); end
+            if S.drawError then wrapped('Window error: ' .. S.drawError, C.bad); end
             header();
             imgui.Separator();
             body();
@@ -3542,13 +3428,10 @@ ashita.events.register('load', 'xifedit_load', function ()
     end
     -- one line in the chat log, so a player whose add-on loads with the game knows how to open it
     if S.isLocal then
-        J.say('[xifedit] Character Editor v' .. addon.version .. ' loaded. Type /xifedit to open it.',
-            '[xifedit] キャラクターエディター v' .. addon.version .. ' を読み込みました。/xifedit で開きます。');
+        J.say('[xifedit] Character Editor v' .. addon.version .. ' loaded. Type /xifedit to open it.');
     else
         J.say('[xifedit] Character Editor v' .. addon.version .. ' loaded, but it works only on your own XI: Forever ' ..
-            'Offline world on this PC. Type /xifedit for why.',
-            '[xifedit] キャラクターエディター v' .. addon.version .. ' を読み込みましたが、この PC 上の自分の ' ..
-            'XI: Forever Offline のワールドでしか使えません。理由は /xifedit で表示します。');
+            'Offline world on this PC. Type /xifedit for why.');
     end
 end);
 
@@ -3559,10 +3442,10 @@ ashita.events.register('command', 'xifedit_command', function (e)
     if args[2] and args[2]:lower() == 'lang' then
         local code = (args[3] or ''):lower();
         if code ~= 'ja' and code ~= 'en' then
-            J.say('[xifedit] Type /xifedit lang ja for Japanese, /xifedit lang en for English.',
-                '[xifedit] 日本語は /xifedit lang ja、英語は /xifedit lang en と入力してください。');
+            J.say('[xifedit] Type /xifedit lang ja for Japanese game names, /xifedit lang en for English.');
         elseif LANG.set(code) then
-            J.say('[xifedit] The window is in English.', '[xifedit] ウィンドウを日本語で表示します。');
+            J.say(code == 'ja' and '[xifedit] Game names are in Japanese (the window stays in English).'
+                or '[xifedit] Game names are in English.');
         end
         return;
     end
@@ -3593,23 +3476,21 @@ ashita.events.register('d3d_present', 'xifedit_present', function ()
                 sendMove(0, m.slot, m.bag, tonumber(it.Count) or m.qty);
                 m.sentAt = now;
             elseif now - m.since > 6 then
-                failed = L('never showed up in the inventory', 'かばんに現れませんでした');
+                failed = 'never showed up in the inventory';
             end
         elseif not here then
             done = true;
         elseif now - m.sentAt > 5 then
-            failed = L('stayed in your inventory: the game would not move it there', 'かばんに残っています（ゲームが移しませんでした）');
+            failed = 'stayed in your inventory: the game would not move it there';
         end
         if done or failed then
             local name = itemName(m.id);
-            local bag = BAG_NAMES[m.bag] and J.bagName(m.bag) or L('bag', '収納');
+            local bag = BAG_NAMES[m.bag] and J.bagName(m.bag) or 'bag';
             S.applied = S.applied or {};
             if done then
-                S.applied[#S.applied + 1] = { ok = true, text = L(string.format('%d x %s moved to the %s.', m.qty, name, bag),
-                    string.format('「%s」×%dを%sへ移しました。', name, m.qty, bag)) };
+                S.applied[#S.applied + 1] = { ok = true, text = string.format('%d x %s moved to the %s.', m.qty, name, bag) };
             else
-                S.applied[#S.applied + 1] = { ok = false, text = L(string.format('%d x %s %s (%s).', m.qty, name, failed, bag),
-                    string.format('「%s」×%d：%s（%s）', name, m.qty, failed, bag)) };
+                S.applied[#S.applied + 1] = { ok = false, text = string.format('%d x %s %s (%s).', m.qty, name, failed, bag) };
             end
             table.remove(S.moves, i);
         end
@@ -3618,7 +3499,7 @@ ashita.events.register('d3d_present', 'xifedit_present', function ()
     if S.busy and S.sentAt and os.clock() - S.sentAt > 12 then
         S.busy, S.applying, S.status, S.qAsk = false, false, 'No answer', nil;
         if S.current then
-            S.current.ok, S.current.answer = false, L('The server did not answer.', 'サーバーから応答がありませんでした。');
+            S.current.ok, S.current.answer = false, 'The server did not answer.';
             opFinished();
         end
     end

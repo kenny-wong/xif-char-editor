@@ -12,8 +12,6 @@ import subprocess
 import sys
 import time
 
-from . import i18n
-
 DEFAULT_KIT = r"D:\XIForeverOffline"
 BOT_ACCOUNT_BASE = 21000000        # bot players' accounts start here (launcher_passport.py)
 
@@ -28,10 +26,10 @@ def load_config(kit):
         with open(path, "r", encoding="utf-8") as handle:
             cfg = json.load(handle)
     except (OSError, ValueError) as e:
-        raise EditorError(i18n.L(f"Could not read {path}: {e}", f"{path} を読めませんでした：{e}"))
+        raise EditorError(f"Could not read {path}: {e}")
     for key in ("db_user", "db_pass", "db_name"):
         if key not in cfg:
-            raise EditorError(i18n.L(f"{path} has no {key}.", f"{path} に {key} がありません。"))
+            raise EditorError(f"{path} has no {key}.")
     return cfg
 
 
@@ -103,8 +101,7 @@ class Database:
         if self.reachable():
             return False
         if self.port != int(self.cfg.get("db_port", 3306)):
-            raise EditorError(i18n.L("This editor only starts the world's own database.",
-                                     "このエディターが起動できるのは、ワールド自身のデータベースだけです。"))
+            raise EditorError("This editor only starts the world's own database.")
         import launcher_setup
         launcher_setup.start_portable(self.cfg)
         self.started_db = True
@@ -122,10 +119,8 @@ class Database:
     def connect(self):
         import pymysql
         if not self.reachable():
-            raise EditorError(i18n.L("The world's database is not running. Press 'Start database' (or start the world in "
-                                     "the launcher, then stop it).",
-                                     "ワールドのデータベースが起動していません。「データベースを起動」を押してください"
-                                     "（またはランチャーでワールドを起動してから停止します）。"))
+            raise EditorError("The world's database is not running. Press 'Start database' (or start the world in "
+                              "the launcher, then stop it).")
         conn = pymysql.connect(host=self.host, port=self.port, user=self.cfg["db_user"], password=self.cfg["db_pass"],
                                database=self.cfg["db_name"], autocommit=False, charset="utf8mb4")
         return QmarkConnection(conn)
@@ -206,7 +201,7 @@ class Database:
     def restore(self, conn, filename):
         import launcher_passport as pp
         if os.path.basename(filename) != filename or not filename.endswith(".zip"):
-            raise EditorError(i18n.L("Pick a backup from the list.", "一覧からバックアップを選んでください。"))
+            raise EditorError("Pick a backup from the list.")
         path = os.path.join(self.backup_dir, filename)
         with open(path, "rb") as handle:
             data = handle.read()
@@ -230,18 +225,14 @@ def write_blockers(conn, charid):
     """Reasons this character can't be written now ([] = it can)."""
     reasons = []
     if map_server_running():
-        reasons.append(i18n.L("The world is running (xi_map). Press STOP in the launcher first: the server keeps characters "
-                              "in memory and would overwrite any edit.",
-                              "ワールドが起動中です（xi_map）。先にランチャーで STOP を押してください。サーバーはキャラクターを"
-                              "メモリに持っているため、編集を上書きしてしまいます。"))
+        reasons.append("The world is running (xi_map). Press STOP in the launcher first: the server keeps characters "
+                       "in memory and would overwrite any edit.")
     # (a leftover accounts_sessions row with the map server stopped is only a crash's leftover: harmless here)
     cur = conn.cursor()
     for sql, why in (("SELECT 1 FROM coop_away WHERE charid = ? AND state = 'away'",
-                      i18n.L("This character is away visiting another world (co-op). Bring it home first.",
-                             "このキャラクターは別のワールドを訪問中です（Co-op）。先に連れ帰ってください。")),
+                      "This character is away visiting another world (co-op). Bring it home first."),
                      ("SELECT 1 FROM coop_guest WHERE charid = ? AND state IN ('active', 'locker')",
-                      i18n.L("This is a visitor from another world (co-op): it goes back to its own world.",
-                             "別のワールドからの訪問者です（Co-op）。自分のワールドに戻るキャラクターなので編集できません。"))):
+                      "This is a visitor from another world (co-op): it goes back to its own world.")):
         try:
             cur.execute(sql, (charid,))
             if cur.fetchone():

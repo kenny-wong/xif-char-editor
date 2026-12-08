@@ -14,7 +14,6 @@ import re
 import shutil
 import sys
 
-from . import i18n
 from .db import EditorError
 
 NAME = "xifedit"
@@ -101,11 +100,9 @@ class Install:
     # -- changes --
     def _check(self):
         if not (os.path.isdir(self.ashita) and os.path.isdir(self.server_dir)):
-            raise EditorError(i18n.L(f"No XI Forever Offline here ({self.kit}): it needs both Ashita and server folders.",
-                                     f"ここ（{self.kit}）には XI Forever Offline がありません。Ashita と server の両方のフォルダーが必要です。"))
+            raise EditorError(f"No XI Forever Offline here ({self.kit}): it needs both Ashita and server folders.")
         if not (os.path.isfile(self.src_server) and os.path.isfile(os.path.join(self.src_addon, f"{NAME}.lua"))):
-            raise EditorError(i18n.L("This copy of the editor doesn't carry the in-game files (ingame folder missing).",
-                                     "このエディターにはゲーム内用のファイルが入っていません（ingame フォルダーがありません）。"))
+            raise EditorError("This copy of the editor doesn't carry the in-game files (ingame folder missing).")
 
     def install(self, autoload=True):
         self._check()

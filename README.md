@@ -12,6 +12,9 @@ It also comes as a window **inside the game**: an Ashita add-on that edits your 
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
 
+**New in 2.10.0**
+- **Japanese now means Japanese game names, with English menus.** The **日本語** setting keeps every game name Japanese, read from your FFXI client: jobs, items, spells, key items, titles, quests, missions, merits, places, bags, skills, crafts and the auction house's categories. Buttons, tabs, hints and messages stay in English (for example "Spell 'ケアル' learned."). The in-game window does the same. Item search still finds Japanese names in hiragana or katakana.
+
 **New in 2.9.0**
 - **Move items between bags by dragging.** The Bags tab shows two bags side by side (the Inventory and the Mog Safe at first; the right one has its own bag menu, a tab click changes the left one). Drag an item onto the other bag, or onto any bag's tab at the top, and it moves to that bag's first free slot, as in the game's own menu. Drag one of several picked items and they all go. **Move picked to…** does the same from the keyboard. Equipped items stay put. With the world stopped the move is written at once (no Apply, no backup: nothing is taken away, and dragging it back undoes it). While you play it happens in the game at once, from anywhere, the Mog Safe and Locker too: this needs the in-game editor's server half 2.9.0 (**Restart map server** on the bar at the top) and a map server that offers `XifoMoveItem` to Lua; without it, STOP the world and move items then. **Two bags side by side** turns the second bag off. Dragging a box over items still picks them.
 
@@ -88,11 +91,11 @@ To undo, restore a backup from the **Backups** tab, or from the launcher's Co-op
 
 ## Language
 
-The **English / 日本語** buttons at the top switch the editor's language; it remembers the choice. The first time, it follows Windows' display language.
+The **English / 日本語** buttons at the top switch the language of the game's names; the editor remembers the choice. The first time, it follows Windows' display language.
 
-The Japanese version is written for Japanese players, in the Japanese game's own words (サポートジョブ, 限界突破, だいじなもの, かばん…), not translated word for word. Game names come from the FFXI client in your XI: Forever Offline folder (the launcher's `ffxi_client_dir`): the client carries every name in both languages, so nothing from the game is copied into the editor. A name the client doesn't have stays in English. Without the client, game names stay in English.
+On the Japanese setting, game names (jobs, items, spells, key items, titles, quests, missions, merits, places, bags, skills, crafts, nations, the auction house's categories) are the Japanese game's own; quests and key items also show the client's Japanese summary when you point at them. The editor's own wording (buttons, tabs, hints, messages) stays in English. Game names come from the FFXI client in your XI: Forever Offline folder (the launcher's `ffxi_client_dir`): the client carries every name in both languages, so nothing from the game is copied into the editor. A name the client doesn't have stays in English. Without the client, game names stay in English.
 
-The in-game add-on speaks Japanese too: see [its README](ingame/README.md#japanese).
+The in-game add-on works the same way: see [its README](ingame/README.md#japanese).
 
 ## What you can change
 
@@ -266,7 +269,7 @@ The in-game editor's tests need no database: they run its Lua files in LuaJIT th
 - `xifedit\character.py`: loads a character, applies changes with their prerequisites, writes only what changed.
 - `xifedit\db.py`: the database login (from the launcher's `config.json`), safety checks, starting and stopping the database, backups (with the launcher's own code).
 - `xifedit\service.py`, `xifedit\server.py`, `xifedit\static\`: the page and its JSON API. Requests that change things need the page's own token.
-- `xifedit\i18n.py`: the two languages. Every text is written in both, `L(en, ja)`, where it is used. The Japanese game names come from `xifedit\clientnames.py`, which reads the client's string tables (`d_msg`) and item files.
+- `xifedit\i18n.py`: the language of game names. The editor's own wording is English; on the Japanese setting the game's names come from `xifedit\clientnames.py`, which reads the client's string tables (`d_msg`) and item files, and a few fixed lists of game terms (bags, nations, skills, crafts, the auction house's categories) are in `i18n.py`.
 - `xifedit\restarts.py`: the Restart editor / Restart map server bar (asks the launcher through its `logs` folder).
 - `xifedit\live.py`: removals and moves while the world runs, handed to the in-game editor's server half through files in the server's `log` folder.
 - `xifedit\itemart.py`: item icons and the item window's text, read from the client's item files.

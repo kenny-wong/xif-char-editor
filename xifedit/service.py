@@ -120,35 +120,27 @@ class Service:
                 self.addon.install(autoload=bool(self.addon.status(st["map_running"]).get("autoload")))
                 installed = True
             if not st["map_running"]:
-                return {"ok": True, "installed": installed, "message": i18n.L(
-                    "The world is stopped: it loads the new server half at the next PLAY.",
-                    "ワールドは停止中です。次の PLAY で新しいサーバー側が読み込まれます。")}
+                return {"ok": True, "installed": installed,
+                        "message": "The world is stopped: it loads the new server half at the next PLAY."}
             state = st["launcher"]
             if state is None:
-                return {"ok": False, "installed": installed, "message": i18n.L(
-                    "No launcher takes requests right now (is it open?). STOP and PLAY the world in the launcher instead.",
-                    "今はリクエストを受け付けるランチャーがありません（ランチャーは開いていますか？）。"
-                    "代わりにランチャーでワールドを STOP してから PLAY してください。")}
+                return {"ok": False, "installed": installed, "message": (
+                    "No launcher takes requests right now (is it open?). STOP and PLAY the world in the launcher instead.")}
             if state == "running":
-                return {"ok": False, "installed": installed, "message": i18n.L(
+                return {"ok": False, "installed": installed, "message": (
                     "You're in the game: restarting the map server would throw you out. Quit the game (the map server "
-                    "stays up) and press Restart again, or STOP and PLAY in the launcher.",
-                    "ゲーム中です。マップサーバーを再起動するとゲームから切断されます。ゲームを終了してから（マップサーバーは"
-                    "動き続けます）もう一度「再起動」を押すか、ランチャーで STOP してから PLAY してください。")}
+                    "stays up) and press Restart again, or STOP and PLAY in the launcher.")}
             ok, message = restarts.ask_launcher(self.db.kit, "restart")
             if ok is None:
-                message = i18n.L("The launcher didn't answer. Look at its window, or STOP and PLAY there.",
-                                 "ランチャーから返事がありません。ランチャーの画面を確認するか、そこで STOP してから PLAY してください。")
+                message = "The launcher didn't answer. Look at its window, or STOP and PLAY there."
             elif ok:
-                message = i18n.L("The launcher is restarting the map server. It takes a minute or so.",
-                                 "ランチャーがマップサーバーを再起動しています。1分ほどかかります。")
+                message = "The launcher is restarting the map server. It takes a minute or so."
             return {"ok": bool(ok), "installed": installed, "message": message}
 
     def restart_editor(self):
         """Starts the editor again on its files as they are on disk (server.main does it, through restart_hook)."""
         if self.restart_hook is None:
-            raise EditorError(i18n.L("This copy of the editor can't restart itself: close it and start it again.",
-                                     "このエディターは自分で再起動できません。閉じてから、もう一度起動してください。"))
+            raise EditorError("This copy of the editor can't restart itself: close it and start it again.")
         threading.Timer(0.3, self.restart_hook).start()       # after this answer has gone out
         return {"ok": True}
 
@@ -168,19 +160,14 @@ class Service:
         conn.rollback()
         version = self.live.alive()
         if version is None:
-            return {"mode": "noaddon", "why": i18n.L(
+            return {"mode": "noaddon", "why": (
                 "The world is running. To remove or move items while you play, the world needs the in-game editor's server half, "
                 "2.9.0 or later: install or update it on the In-game add-on tab, then STOP and PLAY the world. "
-                "Or STOP the world and apply the changes as usual.",
-                "ワールドが起動中です。プレイ中にアイテムを削除・移動するには、ワールドにゲーム内エディターのサーバー側（2.9.0 以降）が"
-                "必要です。「ゲーム内アドオン」タブでインストールまたは更新し、ワールドを STOP してから PLAY してください。"
-                "または、ワールドを STOP してから、いつもどおり書き込んでください。")}
+                "Or STOP the world and apply the changes as usual.")}
         if not online:
-            return {"mode": "offline", "why": i18n.L(
+            return {"mode": "offline", "why": (
                 "The world is running and this character isn't logged in. Log in with it to remove or move items at once, or STOP "
-                "the world and apply the changes as usual.",
-                "ワールドが起動中で、このキャラクターはログインしていません。ログインすれば、すぐに削除・移動できます。"
-                "または、ワールドを STOP してから、いつもどおり書き込んでください。")}
+                "the world and apply the changes as usual.")}
         return {"mode": "live", "version": version}
 
     def live_remove(self, charid, items):
@@ -188,21 +175,19 @@ class Service:
         A backup comes first, as for Apply. Returns {"results": [{bag, slot, item, kind, text}], "backup"}."""
         picked = [(int(i["bag"]), int(i["slot"]), int(i["item"])) for i in (items or [])][:400]
         if not picked:
-            raise EditorError(i18n.L("Pick the items to remove.", "削除するアイテムを選んでください。"))
+            raise EditorError("Pick the items to remove.")
         with self.lock:
             conn = self._conn()
             try:
                 state = self.live_state(conn, charid)
                 if state["mode"] != "live":
-                    raise EditorError(state.get("why") or i18n.L("The world is stopped: apply the changes as usual.",
-                                                                 "ワールドは停止中です。いつもどおり書き込んでください。"))
+                    raise EditorError(state.get("why") or "The world is stopped: apply the changes as usual.")
                 c = Character.load(conn, charid)
                 backup = self.db.backup(conn, c.charid, c.name)
             finally:
                 conn.close()
             answers = self.live.send(charid, i18n.lang(), [("remove", list(p)) for p in picked])
-        late = i18n.L("No answer from the world yet: it may still happen. Look again in a moment.",
-                      "ワールドからまだ返事がありません。このあと反映されるかもしれません。少ししてから確認してください。")
+        late = "No answer from the world yet: it may still happen. Look again in a moment."
         return {"backup": backup, "results": [
             {"bag": b, "slot": s, "item": it, "kind": kind,
              "text": late if kind == "timeout" else live.detokenize(text, R.item_name)}
@@ -216,7 +201,7 @@ class Service:
         picked = [(int(i["bag"]), int(i["slot"]), int(i["item"])) for i in (items or [])][:400]
         to = int(to)
         if not picked:
-            raise EditorError(i18n.L("Pick the items to move.", "移動するアイテムを選んでください。"))
+            raise EditorError("Pick the items to move.")
         with self.lock:
             conn = self._conn()
             try:
@@ -226,16 +211,13 @@ class Service:
                 if state["mode"] != "live":
                     raise EditorError(state.get("why") or "")
                 if version_tuple(state.get("version") or "") < (2, 9, 0):
-                    raise EditorError(i18n.L(
-                        f"The world runs the in-game editor's server half {state.get('version')}, which can't move items: "
-                        "moving needs 2.9.0. Press Restart map server on the bar at the top (between games), or STOP and PLAY.",
-                        f"ワールドのゲーム内エディター（サーバー側）は {state.get('version')} で、アイテムを移動できません"
-                        "（2.9.0 が必要です）。上のバーの「マップサーバーを再起動」を押すか（ゲームの合間に）、STOP してから PLAY してください。"))
+                    raise EditorError(f"The world runs the in-game editor's server half {state.get('version')}, which can't "
+                                      "move items: moving needs 2.9.0. Press Restart map server on the bar at the top "
+                                      "(between games), or STOP and PLAY.")
             finally:
                 conn.close()
             answers = self.live.send(charid, i18n.lang(), [("move", [b, s, it, to]) for b, s, it in picked])
-        late = i18n.L("No answer from the world yet: it may still happen. Look again in a moment.",
-                      "ワールドからまだ返事がありません。このあと反映されるかもしれません。少ししてから確認してください。")
+        late = "No answer from the world yet: it may still happen. Look again in a moment."
         return {"live": True, "results": [
             {"bag": b, "slot": s, "item": it, "kind": kind,
              "text": late if kind == "timeout" else live.detokenize(text, R.item_name)}
@@ -257,7 +239,7 @@ class Service:
                     continue
                 cur.execute(*move_sql(charid, b, s, to, new_slot))
                 results.append({"bag": b, "slot": s, "item": it, "kind": "ok", "to_slot": new_slot,
-                                "text": i18n.L(f"Moved to the {R.container_name(to)}.", f"{R.container_name(to)}へ移動しました。")})
+                                "text": f"Moved to the {R.container_name(to)}."})
             conn.commit()
         except Exception:
             conn.rollback()
@@ -286,7 +268,7 @@ class Service:
         finally:
             conn.close()
         if row is None:
-            raise EditorError(i18n.L(f"There is no item {item_id}.", f"アイテム {item_id} は存在しません。"))
+            raise EditorError(f"There is no item {item_id}.")
         name, stack, flags, level, jobs, slots, dmg, delay, skill = row
         flags, slots, jobs = int(flags or 0), int(slots or 0), int(jobs or 0)
         en = R.pretty(name)
@@ -304,9 +286,9 @@ class Service:
             held = [j for j in era_jobs if jobs & (1 << (j - 1))]
             races = self._races(item_id)
             info["gear"] = {
-                "slots": [i18n.L(en_s, ja_s) for bits, en_s, ja_s in GEAR_SLOTS if slots & bits],
+                "slots": [i18n.game(en_s, ja_s) for bits, en_s, ja_s in GEAR_SLOTS if slots & bits],
                 "level": int(level or 0),
-                "jobs": i18n.L("All Jobs", "全ジョブ") if len(held) == len(era_jobs) else " ".join(R.job_short(j) for j in held),
+                "jobs": i18n.game("All Jobs", "全ジョブ") if len(held) == len(era_jobs) else " ".join(R.job_short(j) for j in held),
                 "races": races,
                 "skill": next((R.skill_name(k) for i, k, _n in R.SKILLS if i == int(skill or 0)), None),
                 # the client's help text has DMG and Delay already; without a client they come from the world
@@ -318,7 +300,6 @@ class Service:
         """What the world's scripts use an item for, named in the editor's language: [{"k": pop / battle / quest /
         mission / trade, "name", "area", and for a pop "npc"}] (itemuses.py)."""
         zone_ids = self._zone_names()
-        L = i18n.L
 
         def area(z):
             if isinstance(z, int):
@@ -329,7 +310,7 @@ class Service:
             if re.match(r"qm(\d|_|$)", file_name, re.I) or file_name.startswith("???"):
                 return "???"
             if file_name.startswith("_"):
-                return L("a door", "扉")
+                return i18n.game("a door", "扉")
             name = file_name.replace("_", " ").strip()
             return name[:1].upper() + name[1:]
 
@@ -418,13 +399,13 @@ class Service:
             return None
         bits = struct.unpack_from("<H", rec, itemart.RACES_AT)[0]
         if bits & RACE_BITS == RACE_BITS:
-            return i18n.L("All Races", "全種族")
+            return i18n.game("All Races", "全種族")
         out = []
         for race in dict.fromkeys(name for name, _g in R.RACES.values()):       # Hume, Elvaan, Tarutaru, Mithra, Galka
             ids = [r for r, (name, _g) in R.RACES.items() if name == race]
             held = [r for r in ids if bits & (1 << r)]
             if held == ids:                  # every gender of it (Mithra and Galka have one): just the race
-                out.append(i18n.L(race, i18n.RACES_JA.get(race, race)))
+                out.append(i18n.game(race, i18n.RACES_JA.get(race, race)))
             else:
                 out.extend(R.race_label(r) for r in held)
         return " ".join(out) or None
@@ -432,7 +413,7 @@ class Service:
     # -- the editor's language --
     def set_lang(self, code):
         if code not in i18n.LANGS:
-            raise EditorError(i18n.L(f"Unknown language: {code}", f"不明な言語です：{code}"))
+            raise EditorError(f"Unknown language: {code}")
         i18n.set_lang(code)
         try:
             appsettings.put("lang", code)
@@ -478,7 +459,7 @@ class Service:
         elif action == "autoload":
             self.addon.set_autoload(bool(autoload))
         else:
-            raise EditorError(i18n.L(f"Unknown action: {action}", f"不明な操作です：{action}"))
+            raise EditorError(f"Unknown action: {action}")
         return self.ingame()
 
     # -- lists --
@@ -648,7 +629,7 @@ class Service:
                 eslot = worn.get((loc, s))
                 return {"slot": s, "item": r["item"], "name": names.get(r["item"], str(r["item"])), "qty": r["qty"],
                         "equipped": eslot is not None, "got": got.get((loc, s)),
-                        "worn": None if eslot is None else (i18n.L(R.EQUIP_SLOTS[eslot], EQUIP_SLOTS_JA[eslot])
+                        "worn": None if eslot is None else (i18n.game(R.EQUIP_SLOTS[eslot], EQUIP_SLOTS_JA[eslot])
                                                             if 0 <= eslot < len(R.EQUIP_SLOTS) else str(eslot)),
                         "type": type_label, "type_key": type_key, "level": it["level"] if it else 0,
                         "jobs": jobs_text(it["jobs"], era_jobs) if it else "",
@@ -667,8 +648,8 @@ class Service:
                 "levels": {R.JOBS[j - 1]: lvl for j, lvl in c.levels.items()},
                 "mjob": c.mjob, "sjob": c.sjob, "mlvl": c.mlvl, "slvl": c.slvl, "title": c.title,
                 "fame": {k: {"points": c.fame[col], "level": self.rules.fame_level(c.fame[col])} for k, _n, col in R.FAME_AREAS},
-                "fame_derived": {i18n.L("Jeuno", i18n.FAME_AREAS_JA["Jeuno"]): self.rules.jeuno_fame_level(c.fame),
-                                 i18n.L("Selbina/Rabao", i18n.FAME_AREAS_JA["Selbina/Rabao"]):
+                "fame_derived": {i18n.game("Jeuno", i18n.FAME_AREAS_JA["Jeuno"]): self.rules.jeuno_fame_level(c.fame),
+                                 i18n.game("Selbina/Rabao", i18n.FAME_AREAS_JA["Selbina/Rabao"]):
                                      self.rules.fame_level((c.fame["fame_sandoria"] + c.fame["fame_bastok"]) * 2 // 3)},
                 "spells": sorted(s for s in c.spells if s in cat.spells),
                 "gil": c.gil,
@@ -678,7 +659,7 @@ class Service:
                          for loc in R.CONTAINERS if c.bag_sizes.get(loc, 0) > 0],
                 "items_since": since, "item_icons": self.art.available(), "live": self.live_state(conn, c.charid),
                 "delivery": [{"box": d["box"], "slot": d["slot"], "item": d["item"], "qty": d["qty"], "sender": d["sender"],
-                              "name": i18n.L("Gil", "ギル") if d["item"] == R.GIL_ITEM else names.get(d["item"], str(d["item"])),
+                              "name": i18n.game("Gil", "ギル") if d["item"] == R.GIL_ITEM else names.get(d["item"], str(d["item"])),
                               "waiting": d["box"] == R.DELIVERY_IN and incoming.index(d["slot"]) >= R.DELIVERY_SHOWN,
                               "player": bool(d["senderid"]), "sent": bool(d["sent"]), "received": bool(d["received"])}
                              for d in c.delivery],
@@ -753,8 +734,7 @@ class Service:
         options = options or {}
         bypass = options.get("bypass") or []
         if not isinstance(bypass, list):
-            raise EditorError(i18n.L("options.bypass must be a list of requirement ids.",
-                                     "options.bypass は条件IDのリストにしてください。"))
+            raise EditorError("options.bypass must be a list of requirement ids.")
         editor = Editor(conn, self.rules, self.catalog_data(conn), char, bypass=[str(b) for b in bypass])
         errors = editor.run(list(requests or []))
         conn.rollback()
@@ -780,7 +760,7 @@ class Service:
                     raise EditorError(" ".join(blockers))
                 editor, errors = self._edit(conn, charid, requests, options)
                 if errors:
-                    raise EditorError(i18n.L("Nothing was written: ", "何も書き込んでいません：")
+                    raise EditorError("Nothing was written: "
                                       + " ".join(e["text"] for e in errors))
                 if not [line for line in editor.log if line["kind"] != "warn"]:
                     return {"log": [], "backup": None, "written": False}

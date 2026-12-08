@@ -1,11 +1,13 @@
-"""The in-game add-on in Japanese: the language switch (command and header toggle), the saved choice and the desktop
-app's choice on a first run, the Japanese font, game names from the game (items, quests and missions from d_msg files,
-key items), Japanese search, and server answers in Japanese (%XX and name tokens). The real add-on runs in LuaJIT
-(lupa) with the game, its resource manager and Windows stood in for. English is tests/test_ingame.py's.
+"""The in-game add-on with Japanese game names: the language switch (command and header toggle), the saved choice
+and the desktop app's choice on a first run, the Japanese font, game names from the game (items, quests and missions
+from d_msg files, key items) and the game's Japanese terms (bags, jobs, nations, skills...), Japanese search, and
+server answers for a Japanese player (%XX and name tokens). The window's own words stay English. The real add-on runs
+in LuaJIT (lupa) with the game, its resource manager and Windows stood in for. English is tests/test_ingame.py's.
 
     .venv\\Scripts\\python.exe -m unittest tests.test_ingame_ja_addon
 """
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -177,7 +179,7 @@ class JapaneseAddonTests(unittest.TestCase):
             return None
 
     def japanese(self, settings='{"lang": "ja"}'):
-        """In Japanese from the start (the desktop app's choice), the server told and answering in Japanese."""
+        """Japanese game names from the start (the desktop app's choice), the server told and answering with them."""
         self.font()
         lua = self.addon(settings=settings)
         self.assertEqual(self.sent(lua)[-1], "!xifedit lang ja")
@@ -192,42 +194,43 @@ class JapaneseAddonTests(unittest.TestCase):
         self.assertEqual(self.sent(lua), ["!xifedit hello", "!xifedit state"])
         lua.execute("fire('command', { command = '/xifedit lang ja' })")
         self.assertEqual(self.saved(), "ja")
-        self.assertEqual(self.printed(lua)[-1], "[xifedit] ウィンドウを日本語で表示します。")
+        self.assertEqual(self.printed(lua)[-1], "[xifedit] Game names are in Japanese (the window stays in English).")
         lua.execute("frame()")
         self.assertEqual(self.sent(lua)[-1], "!xifedit lang ja")
         lua.execute("hear({ 'lang|ja', 'end|lang' }); frame()")
         drawn = self.drawn(lua)
-        self.assertIn("ジョブ", drawn)
-        self.assertIn("レベル上限", drawn)
-        self.assertIn("変更予定", drawn)
+        self.assertIn("Jobs", drawn)                                   # the window's words stay English
+        self.assertIn("Level cap", drawn)
+        self.assertIn("Pending changes", drawn)
+        self.assertIn("黒魔道士", drawn)                                # the game's names in Japanese
         self.assertTrue(lua.eval("pushes > 0 and pushes == pops"))   # the Japanese font, pushed and popped
-        self.assertTrue(any("キャラクターエディター###xifedit" in t for t in lua.globals().titles.values()))
+        self.assertIn("XI Forever Character Editor###xifedit", list(lua.globals().titles.values()))
         # the header's toggle takes it back to English
         lua.execute("frame({ 'English##xifedit_langen' }); frame()")
         self.assertEqual(self.sent(lua)[-1], "!xifedit lang en")
         self.assertEqual(self.saved(), "en")
         self.assertIn("Jobs", self.drawn(lua))
+        self.assertNotIn("黒魔道士", self.drawn(lua))
         lua.execute("hear({ 'lang|en', 'end|lang' }); frame({ '日本語##xifedit_langja' }); frame()")
         self.assertEqual(self.sent(lua)[-1], "!xifedit lang ja")
 
     def test_saved_choice_then_the_desktop_apps(self):
         self.font()
         lua = self.addon(settings='{"folder": "C:/x", "lang": "ja"}')     # first run: the desktop app's choice
-        self.assertTrue(self.printed(lua)[0].startswith("[xifedit] キャラクターエディター v"))
-        self.assertIn("ジョブ", self.drawn(lua))
+        self.assertTrue(self.printed(lua)[0].startswith("[xifedit] Character Editor v"))
+        self.assertIn("黒魔道士", self.drawn(lua))
         lua = self.addon(settings='{"lang": "ja"}', saved="en")            # the add-on's own choice comes first
         self.assertIn("Type /xifedit to open it.", self.printed(lua)[0])
-        self.assertIn("Jobs", self.drawn(lua))
+        self.assertNotIn("黒魔道士", self.drawn(lua))
         self.assertNotIn("!xifedit lang ja", self.sent(lua))
 
     def test_without_a_japanese_font_japanese_cannot_be_picked(self):
         lua = self.addon(settings='{"lang": "ja"}')                        # no font in Windows\Fonts
         self.assertIn("Jobs", self.drawn(lua))
-        self.assertTrue(any(str(d).startswith("Japanese needs a Japanese font") for d in self.drawn(lua)))
+        self.assertTrue(any(str(d).startswith("Japanese game names need a Japanese font") for d in self.drawn(lua)))
         lua.execute("fire('command', { command = '/xifedit lang ja' }); frame({ 'Japanese##xifedit_langja' }); frame()")
         self.assertIn("Jobs", self.drawn(lua))
-        self.assertTrue(any("Japanese needs a Japanese font" in p for p in self.printed(lua)))
-        self.assertTrue(any("日本語フォント" in p for p in self.printed(lua)))
+        self.assertTrue(any("Japanese game names need a Japanese font" in p for p in self.printed(lua)))
         self.assertIsNone(self.saved())
         self.assertNotIn("!xifedit lang ja", self.sent(lua))
         self.assertEqual(list(lua.globals().fonts.values()), [])
@@ -235,81 +238,90 @@ class JapaneseAddonTests(unittest.TestCase):
     # ---- names from the game
     def test_item_names_search_and_categories(self):
         lua = self.japanese()
-        lua.execute("frame({ 'アイテム・ギル' }); typed['##xifedit_find'] = 'ふぁいあ'; for i = 1, 30 do frame() end")
+        lua.execute("frame({ 'Items & Gil' }); typed['##xifedit_find'] = 'ふぁいあ'; for i = 1, 30 do frame() end")
         drawn = self.drawn(lua)
         self.assertIn(FIRE_JA, drawn)                                  # Shift JIS in the game, UTF-8 on screen
         self.assertNotIn(POTION_JA, drawn)
-        self.assertIn("Fire Crystal  ・  スタック 12", drawn)           # (the English name under it)
+        self.assertIn("Fire Crystal  -  stack 12", drawn)              # (the English name under it)
         self.assertTrue(any(s.startswith("  クリスタル  (") for s in lua.globals().selectables.values()))
         lua.execute("typed['##xifedit_find'] = 'ＰＯＴ'; frame()")      # full-width finds the English name too
         self.assertIn(POTION_JA, self.drawn(lua))
-        lua.execute("typed['##xifedit_find'] = 'ふぁいあ'; frame(); frame({ '追加##xifedit_add4096' }); frame()")
-        self.assertIn(f"1. 「{FIRE_JA}」×1 → かばん", self.drawn(lua))
+        lua.execute("typed['##xifedit_find'] = 'ふぁいあ'; frame(); frame({ 'Add##xifedit_add4096' }); frame()")
+        self.assertIn(f"1. Give 1 x {FIRE_JA} -> かばん", self.drawn(lua))
 
     def test_quest_and_mission_names_from_the_games_files(self):
         lua = self.japanese()
-        lua.execute("hear({ 'eras|ROTZ,COP' }); state(); frame({ 'クエスト' })")
+        lua.execute("hear({ 'eras|ROTZ,COP' }); state(); frame({ 'Quests' })")
         lua.execute("hear({ 'qs|log=0,29=2', 'end|query' }); typed['##xifedit_questfind'] = 'ないと'; frame()")
         drawn = self.drawn(lua)
         self.assertIn(QUEST_JA, drawn)                                 # quest 29, by the id in the entry
         self.assertNotIn("古傷", drawn)                                 # (not a match for ないと)
-        lua.execute("frame({ '未受注##xifedit_q0_29none' }); frame()")
-        self.assertIn(f"1. クエスト「{QUEST_JA}」→ 未受注", self.drawn(lua))
+        lua.execute("frame({ 'Not started##xifedit_q0_29none' }); frame()")
+        self.assertIn(f"1. Quest '{QUEST_JA}' -> not started", self.drawn(lua))
         lua.execute("hear({ 'nation|0|2,1,1|300|0|sandoria=325/5,bastok=0/1,windurst=0/1,norg=0/1' }); state()")
-        lua.execute("frame({ '所属国・ミッション' })")
+        lua.execute("frame({ 'Nation & missions' })")
         lua.execute("hear({ 'ms|log=0,1:1:1-1:Smash the Orcish Scouts,2:0:1-2:Bat Hunt', 'end|query' }); frame()")
         drawn = self.drawn(lua)
         self.assertIn(f"1-1  {MISSION_JA}", drawn)                     # by its id in the world's missions.lua
         self.assertIn("1-2  コウモリ狩り", drawn)
-        self.assertIn("ランク：サンドリア 2、バストゥーク 1、ウィンダス 1。ランクポイント 300。", drawn)
+        self.assertIn("Ranks: サンドリア 2, バストゥーク 1, ウィンダス 1. Rank points 300.", drawn)
 
     def test_key_items_by_japanese_name(self):
         lua = self.japanese()
-        lua.execute("frame({ 'だいじなもの・称号' }); hear({ 'kis|1744', 'end|query' }); frame()")
+        lua.execute("frame({ 'Key items & titles' }); hear({ 'kis|1744', 'end|query' }); frame()")
         drawn = self.drawn(lua)
         self.assertIn(KI_JA, drawn)
         self.assertIn("Job Gesture Paladin", drawn)                      # no Japanese name: the English one
         lua.execute("typed['##xifedit_kifind'] = 'ぜるはん'; frame()")
         self.assertEqual([d for d in self.drawn(lua) if d in (KI_JA, "Job Gesture Paladin")], [KI_JA])
 
-    def test_every_tab_draws_in_japanese(self):
+    def test_every_tab_draws_with_japanese_names(self):
         lua = self.japanese()
         lua.execute("""hear({ 'char|A|BLM|5|-|0|10|50', 'jobs|BLM=5', 'skills|12=10/15', 'crafts|60/40,48=0,50=12',
                               'ws|SAVAGE_BLADE=0', 'eras|TOAU', 'unlocked|WAR,BLM|0|WAR,BLM',
                               'nation|0|2,1,1|300|0|sandoria=325/5', 'rules|75|50,55,60|999999999', 'end|state' })""")
-        expect = {"収納": "かばん", "魔法": "黒26", "スキル": "両手棍", "デスクトップアプリのみ": "バックアップ",
-                  "ジョブ": "黒魔道士", "ポイント・各種解放": "サンドリアのコンクェストポイント"}
+        expect = {"Bags": "かばん", "Spells": "黒26", "Skills": "両手棍", "Desktop app only": "Backups",
+                  "Jobs": "黒魔道士", "Points & unlocks": "サンドリアのコンクェストポイント"}
         for tab, text in expect.items():
             lua.execute(f"frame({{ '{tab}##' }}); frame()")
-            if tab == "ポイント・各種解放":
+            if tab == "Points & unlocks":
                 lua.execute("hear({ 'pt|sandoria_cp=100', 'ft|merits=2,meritmax=30,inv=80,gobbie=0,start=30,outposts=32,"
                             "lexp=0,lnow=5,runic=0,pup=0', 'hp|0', 'sg|', 'at|', 'end|query' }); frame({ '> ホームポイント' }); frame()")
-            drawn = [str(d) for d in self.drawn(lua)]
-            self.assertFalse(any(d.startswith("ウィンドウのエラー") for d in drawn), (tab, drawn[:3]))
+            drawn = [str(d) for d in self.drawn(lua)] + [str(t) for t in lua.globals().selectables.values()]
+            self.assertFalse(any(d.startswith("Window error") for d in drawn), (tab, drawn[:3]))
             self.assertTrue(any(text in d for d in drawn), (tab, text))
         self.assertIn("   Southern San d'Oria #1", self.drawn(lua))     # (no zone names in this game: English)
-        lua.execute("frame({ 'だいじなもの・称号##' }); hear({ 'kis|', 'end|query' }); frame({ '称号##xifedit_kvtitles' })")
+        lua.execute("frame({ 'Key items & titles##' }); hear({ 'kis|', 'end|query' }); frame({ 'Titles##xifedit_kvtitles' })")
         lua.execute("frame(); hear({ 'ti|cur=209,209', 'end|query' }); frame()")
-        self.assertIn("表示中の称号", self.drawn(lua))
+        self.assertIn("Shown title", self.drawn(lua))
 
-    # ---- the server's Japanese
+    # ---- the server's answers for a Japanese player
     def test_answers_are_decoded_and_names_filled_in(self):
         lua = self.japanese()
-        lua.execute("frame({ 'アイテム・ギル' }); typed['##xifedit_find'] = 'ふぁいあ'; for i = 1, 30 do frame() end")
-        lua.execute("frame({ '追加##xifedit_add4096' }); frame({ '書き込む' })")
+        lua.execute("frame({ 'Items & Gil' }); typed['##xifedit_find'] = 'ふぁいあ'; for i = 1, 30 do frame() end")
+        lua.execute("frame({ 'Add##xifedit_add4096' }); frame({ 'Apply' })")
         self.assertEqual(self.sent(lua)[-1], "!xifedit give 4096 1 0")
-        answer = escape("「{it:4096|fire crystal}」を1個かばんに入れました（100%）。")
-        cut = answer.index("%E3%81%8B")                             # a cut mid-sentence, before か
+        answer = escape("1 x {it:4096|fire crystal} put in the inventory, on its way to the モグサッチェル (100%).")
+        cut = answer.index("%E3%83%A2")                             # a cut mid-sentence, before the bag
         lua.globals().LINES = lua.table_from({1: "done|" + answer[:cut], 2: "more|" + answer[cut:]})
         lua.execute("hear(LINES); state(); frame()")
-        self.assertIn(f"「{FIRE_JA}」を1個かばんに入れました（100%%）。", self.drawn(lua))   # (%% as Ashita's Text wants)
+        self.assertIn(f"1 x {FIRE_JA} put in the inventory, on its way to the モグサッチェル (100%%).",
+                      self.drawn(lua))                                 # (%% as Ashita's Text wants)
 
     def test_a_japanese_refusal_before_the_language_was_told(self):
         self.font()
         lua = self.addon()                                             # English window, the server still in Japanese
-        lua.globals().LINE = "refused|coop|" + escape("{zone:244|Upper Jeuno}は使えません。")
+        lua.globals().LINE = "refused|coop|" + escape("No モグサック in {zone:244|Upper Jeuno}.")
         lua.execute("hear({ LINE }); frame()")
-        self.assertIn("Upper Jeunoは使えません。", self.drawn(lua))    # decoded; the English window keeps the fallback
+        self.assertIn("No モグサック in Upper Jeuno.", self.drawn(lua))  # decoded; the English window keeps the fallback
+
+
+    # ---- the window's own words
+    def test_no_japanese_sentences_in_the_addon(self):
+        """Japanese only in game terms: no quoted Japanese text in the add-on reads as a sentence or a label."""
+        texts = re.findall(r"'([^'\n]*[^\x00-\x7f][^'\n]*)'", _read(ADDON))
+        self.assertTrue(texts)                                         # the game-term tables are there
+        self.assertEqual([t for t in texts if re.search("[\u3001\u3002\u300c\u300d\uff08\uff09\u2192]", t)], [])
 
 
 if __name__ == "__main__":

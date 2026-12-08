@@ -318,14 +318,14 @@ def node():
 
 @unittest.skipUnless(node(), "needs Node")
 class UsesLinesTests(unittest.TestCase):
-    """app.js usesLines / usesHtml, cut out of the page and run in Node with the page's L and esc."""
+    """app.js usesLines / usesHtml, cut out of the page and run in Node with the page's G and esc."""
 
     def run_js(self, uses, lang="en"):
         src = U._read(os.path.join(ROOT, "xifedit", "static", "app.js"))
         part = src[src.index("const USE_MAX"):src.index("function tipHtml(")]
         self.assertIn("function wikiLink(", part)
         esc = re.search(r"^const esc = .*$", src, re.M).group(0)
-        js = (f"const S = {{ lang: {json.dumps(lang)} }};\nconst L = (en, ja) => (S.lang === 'ja' ? ja : en);\n{esc}\n"
+        js = (f"const S = {{ lang: {json.dumps(lang)} }};\nconst G = (en, ja) => (S.lang === 'ja' ? ja : en);\n{esc}\n"
               f"{part}\nprocess.stdout.write(JSON.stringify([usesLines({json.dumps(uses)}), usesHtml({json.dumps(uses)})]));")
         out = subprocess.run([node(), "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout
         return json.loads(out)
@@ -335,7 +335,7 @@ class UsesLinesTests(unittest.TestCase):
         src = U._read(os.path.join(ROOT, "xifedit", "static", "app.js"))
         part = src[src.index("const USE_MAX"):src.index("function tipHtml(")]
         esc = re.search(r"^const esc = .*$", src, re.M).group(0)
-        js = (f"const S = {{ lang: 'en' }};\nconst L = (en, ja) => (S.lang === 'ja' ? ja : en);\n{esc}\n{part}\n"
+        js = (f"const S = {{ lang: 'en' }};\nconst G = (en, ja) => (S.lang === 'ja' ? ja : en);\n{esc}\n{part}\n"
               f"process.stdout.write(String((usesHtml({json.dumps(uses)}, Infinity).match(/class=\"iuse\"/g) || []).length));")
         return int(subprocess.run([node(), "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
@@ -383,9 +383,13 @@ class UsesLinesTests(unittest.TestCase):
         self.assertIn("bg-wiki.com", lines[1])               # NM names are English: BG Wiki
 
     def test_japanese(self):
-        lines, html = self.run_js([{"k": "pop", "name": "Deviator", "area": "プロミヴォン・ヴァズ", "npc": "???"}], "ja")
-        self.assertIn("用途", html)
-        self.assertIn("プロミヴォン・ヴァズの???にトレード", lines[0])
+        """The Japanese page: the words stay English, the game's names are the Japanese ones the server sent."""
+        lines, html = self.run_js([{"k": "pop", "name": "Deviator", "area": "プロミヴォン・ヴァズ", "npc": "???"},
+                                   {"k": "synth", "name": "鍛冶", "n": 2, "lv": [2, 40], "eg": ["ブロンズインゴット"],
+                                    "more": 0}], "ja")
+        text = [re.sub(r"<[^>]+>", "", t) for t in lines]
+        self.assertIn("Used for", html)
+        self.assertEqual(text, ["Pops Deviator at ??? (プロミヴォン・ヴァズ)", "Craft 鍛冶 Lv2–40, 2 recipes: ブロンズインゴット"])
 
 
 SERVER = os.environ.get("XIF_SERVER") or os.path.join(ROOT, "no-server-given")

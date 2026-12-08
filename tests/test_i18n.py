@@ -1,6 +1,7 @@
 """The Japanese version: i18n's language switch and search folding, the client name reader (clientnames) on hand-made
-files, the names in rules.py in both languages, and every i18n.L(en, ja) in the code having real Japanese. With the
-real FFXI client (the kit's config.json ffxi_client_dir, or XIF_CLIENT), also checks names read from it.
+files, the names in rules.py in both languages, the editor's English sentences carrying Japanese game names, and no
+Japanese UI wording left in the code (only game terms are Japanese). With the real FFXI client (the kit's config.json
+ffxi_client_dir, or XIF_CLIENT), also checks names read from it.
 
     .venv\\Scripts\\python.exe -m unittest tests.test_i18n -v
 """
@@ -77,9 +78,9 @@ class TestLanguage(unittest.TestCase):
 
     def test_switch_and_pick(self):
         self.assertEqual(i18n.set_lang("ja"), "ja")
-        self.assertEqual(i18n.L("Gil", "ギル"), "ギル")
+        self.assertEqual(i18n.game("Gil", "ギル"), "ギル")
         self.assertEqual(i18n.set_lang("fr"), "en")          # unknown: English
-        self.assertEqual(i18n.L("Gil", "ギル"), "Gil")
+        self.assertEqual(i18n.game("Gil", "ギル"), "Gil")
 
     def test_fold(self):
         self.assertEqual(i18n.fold("けある"), i18n.fold("ケアル"))
@@ -110,6 +111,9 @@ class TestLanguage(unittest.TestCase):
                               "ロンフォール", "アズーフ島", "師範", "ノーグ", "全エリア"])
         self.assertEqual(R.craft_rank_label(10), "Expert")       # past what the editor sets: English
         self.assertEqual(i18n.ah_part("Greatkatana"), "両手刀")
+        self.assertEqual(R.job_word(7), "ナイト")                 # a job inside a sentence: its full name
+        i18n.set_lang("en")
+        self.assertEqual(R.job_word(7), "PLD")                    # English: as before, the abbreviation
 
     def test_every_japanese_table_is_complete(self):
         self.assertEqual(len(i18n.JOB_SHORT_JA), len(R.JOBS))
@@ -203,38 +207,87 @@ class TestRealClient(unittest.TestCase):
         self.assertEqual(windurst.get(5), "In a Pickle")
 
 
-class TestEveryTextHasJapanese(unittest.TestCase):
-    """Each i18n.L(en, ja) / L(en, ja) in xifedit/*.py: two texts, the second with Japanese in it."""
+class FakeChar:
+    """Just enough of a Character for the Editor's look and key item sentences."""
+    def __init__(self):
+        self.race, self.size, self.face, self.kis = 1, 0, 0, set()
+
+    def copy(self):
+        return self
+
+    def has_key_item(self, ki):
+        return ki in self.kis
+
+    def set_key_item(self, ki, on):
+        (self.kis.add if on else self.kis.discard)(ki)
+
+
+class TestSentences(unittest.TestCase):
+    """The editor's sentences are English on both pages; on the Japanese page the game names in them are Japanese."""
+
+    def tearDown(self):
+        i18n.set_lang("en")
+        i18n.use_client(None)
+
+    def editor(self):
+        from xifedit.character import Editor
+        rules = R.Rules.__new__(R.Rules)              # only the names the sentences use
+        rules.key_items, rules.key_item_names = {"ZENI_POUCH": 5}, {5: "zeni_pouch"}
+        rules.titles, rules.title_names = {"NEW_ADVENTURER": 3}, {3: "new_adventurer"}
+        return Editor(None, rules, None, FakeChar())
+
+    def sentences(self):
+        from xifedit.character import EditError
+        e = self.editor()
+        e.c.has_title, e.c.set_title_bit = (lambda t: False), (lambda t: None)
+        e.set_look(race=8, size=2)
+        e._ki("ZENI_POUCH", True)
+        e._title("NEW_ADVENTURER")
+        with self.assertRaises(EditError) as refused:
+            e.set_look(size=5)
+        return [line["text"] for line in e.log] + [str(refused.exception)]
+
+    def test_english_unchanged(self):
+        self.assertEqual(self.sentences(), ["Race Hume Male -> Galka Male.", "Size Small -> Large.",
+                                            "Key item 'Zeni Pouch' given.", "Title 'New Adventurer' earned.",
+                                            "Size is Small, Medium or Large."])
+
+    def test_japanese_game_names(self):
+        i18n.set_lang("ja")
+        i18n.use_client(StubClient({"key_items": {5: "ゼニポーチ"}, "titles": {3: "駆け出し冒険者"}}))
+        self.assertEqual(self.sentences(), ["Race ヒューム♂ -> ガルカ♂.", "Size S -> L.", "Key item 'ゼニポーチ' given.",
+                                            "Title '駆け出し冒険者' earned.", "Size is S, M or L."])
+
+
+class TestNoJapaneseUiText(unittest.TestCase):
+    """The page's own words are English in both languages: no L(en, ja) is left, and Japanese text in xifedit/*.py is
+    only game terms: i18n.py and clientnames.py, *_JA tables (and GEAR_SLOTS), and i18n.game(en, ja). Docstrings and
+    comments don't count."""
 
     def test_python_sources(self):
-        def jp(node):
-            """Japanese somewhere in the text (nested f-strings too), or no Latin letters at all ("{name} ×{n}")."""
-            def literal(n):            # the text parts only, not names inside {expressions} (row['qty'])
-                if isinstance(n, ast.Constant) and isinstance(n.value, str):
-                    return n.value
-                if isinstance(n, ast.JoinedStr):
-                    return "".join(literal(v) for v in n.values)
-                if isinstance(n, ast.FormattedValue):
-                    return "".join(literal(v) for v in ast.walk(n.value) if isinstance(v, ast.JoinedStr))
-                if isinstance(n, ast.IfExp):
-                    return literal(n.body) + literal(n.orelse)
-                return ""
-            text = literal(node)
-            return any(ord(ch) > 0x3000 for ch in text) or not any(ch.isascii() and ch.isalpha() for ch in text)
-        bad, seen = [], 0
+        bad, calls = [], []
         folder = os.path.join(ROOT, "xifedit")
-        for name in os.listdir(folder):
-            if not name.endswith(".py") or name == "i18n.py":
+        for name in sorted(os.listdir(folder)):
+            if not name.endswith(".py") or name in ("i18n.py", "clientnames.py"):
                 continue
-            tree = ast.parse(open(os.path.join(folder, name), encoding="utf-8").read())
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                tree = ast.parse(f.read())
+            allowed = set()
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call) and (getattr(node.func, "attr", None) == "L" or getattr(node.func, "id", None) == "L"):
-                    seen += 1
-                    if len(node.args) != 2 or not jp(node.args[1]):
-                        if len(node.args) == 2 and isinstance(node.args[1], (ast.Constant, ast.JoinedStr)):
-                            bad.append(f"{name}:{node.lineno}")
-        self.assertGreater(seen, 20)
-        self.assertEqual(bad, [], "i18n.L calls whose Japanese text has no Japanese in it")
+                    calls.append(f"{name}:{node.lineno}")
+                game = isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "game"
+                table = isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and (t.id.endswith("_JA") or t.id == "GEAR_SLOTS")
+                                                               for t in node.targets)
+                docstring = isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+                if game or table or docstring:
+                    allowed.update(id(n) for n in ast.walk(node))
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in allowed
+                        and any(0x3000 <= ord(ch) <= 0x9FFF or 0xFF00 <= ord(ch) <= 0xFFEF for ch in node.value)):
+                    bad.append(f"{name}:{node.lineno} {node.value[:40]}")
+        self.assertEqual(calls, [], "L(en, ja) calls left")
+        self.assertEqual(bad, [], "Japanese text outside the game-term tables")
 
 
 if __name__ == "__main__":

@@ -1,12 +1,10 @@
-"""The editor's two languages, English and Japanese.
+"""The editor's two languages, English and Japanese, for the names of game things only.
 
-Text: L(en, ja) picks one of two texts written out in full where they are used. Each language is written as itself
-(the Japanese in the words the Japanese game uses: サポートジョブ, 限界突破, だいじなもの, かばん...), not word for word.
-
-Names: the Japanese names of game things (jobs, items, spells, key items, titles, quests, missions, merits, zones)
-come from the player's own client, through clientnames. A name the client doesn't have stays in English, and with no
-client at all the Japanese page still works, with English game names. The fixed lists below (bags, races, points,
-craft ranks...) use the game's Japanese terms.
+The page's own words (buttons, labels, messages) are English in both. On the Japanese page the names of game things
+(jobs, items, spells, key items, titles, quests, missions, merits, zones) come from the player's own client, through
+clientnames. A name the client doesn't have stays in English, and with no client at all the Japanese page still works,
+with English game names. The fixed lists below (bags, races, points, craft ranks...) use the game's Japanese terms;
+game(en, ja) picks one of those.
 
 One person uses the editor at a time, so the language is one setting for the whole program (set_lang).
 """
@@ -29,8 +27,8 @@ def is_ja():
     return _state["lang"] == "ja"
 
 
-def L(en, ja):
-    """The text for the current language: en or ja, each written in full by the caller."""
+def game(en, ja):
+    """A game term (a bag, nation, skill, point...): ja, the game's own Japanese word, on the Japanese page; else en."""
     return ja if _state["lang"] == "ja" else en
 
 

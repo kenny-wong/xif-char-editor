@@ -13,11 +13,11 @@ import sys
 import threading
 import traceback
 
-from . import __author__, __version__, appsettings, i18n
+from . import __author__, __version__, appsettings
 from .appsettings import APP_DIR
 from .db import EditorError
 from .server import make_server
-from .service import Service, system_lang
+from .service import Service
 from .update import Updater
 
 APP_NAME = "XI Forever Character Editor"
@@ -48,9 +48,9 @@ def find_kit(given=None):
 
 
 # ----------------------------------------------------------------- the app
-CHOOSE_PAGE = """<!DOCTYPE html><html lang="__LANG__"><head><meta charset="utf-8"><style>
+CHOOSE_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 body { margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center; background: #12151c;
-       color: #e6e8ee; font: 14px "Segoe UI", system-ui, "Yu Gothic UI", "Meiryo UI", Meiryo, sans-serif; }
+       color: #e6e8ee; font: 14px "Segoe UI", system-ui, sans-serif; }
 .box { max-width: 520px; padding: 26px 30px; background: #1a1f29; border: 1px solid #2e3547; border-radius: 10px; }
 .by { margin: -8px 0 12px; font-size: 12px; color: #8d95a8; }
 h1 { margin: 0 0 12px; font-size: 19px; color: #d6b45c; } p { line-height: 1.5; color: #b8bfcf; }
@@ -59,15 +59,11 @@ button { font: inherit; padding: 7px 16px; border-radius: 6px; border: 1px solid
 </style></head><body><div class="box">
 <h1>XI Forever Character Editor</h1>
 <p class="by">by __AUTHOR__</p>
-<p>__ASK__</p>
+<p>Where is your <b>XI Forever Offline</b> folder? It is the one the launcher lives in, with
+<code>config.json</code> and the <code>server</code> folder inside.</p>
 <p id="err" class="err">__ERROR__</p>
-<button onclick="pywebview.api.choose().then(e => { if (e) document.getElementById('err').textContent = e; })">__CHOOSE__</button>
+<button onclick="pywebview.api.choose().then(e => { if (e) document.getElementById('err').textContent = e; })">Choose folder…</button>
 </div></body></html>"""
-CHOOSE_ASK = ("Where is your <b>XI Forever Offline</b> folder? It is the one the launcher lives in, with\n"
-              "<code>config.json</code> and the <code>server</code> folder inside.",
-              "<b>XI Forever Offline</b> のフォルダーはどこですか？ランチャーが入っているフォルダーで、"
-              "中に <code>config.json</code> と <code>server</code> フォルダーがあります。")
-CHOOSE_BUTTON = ("Choose folder…", "フォルダーを選ぶ…")
 
 
 class PageApi:
@@ -87,7 +83,6 @@ class App:
         self.given = kit
         self.kit = find_kit(kit)
         self.updater = Updater(appsettings.get, appsettings.put, on_ready=self.quit_for_update, log_dir=APP_DIR)
-        i18n.set_lang(appsettings.get("lang") or system_lang())     # for the folder page, before the editor opens
 
     def quit_for_update(self):
         """The update helper waits for this process to end: close the window (the server and database follow)."""
@@ -102,9 +97,7 @@ class App:
             return ""
         path = picked[0] if isinstance(picked, (list, tuple)) else picked
         if not is_kit(path):
-            return i18n.L(f"{path} is not an XI Forever Offline folder (no config.json, launcher or server folder in it).",
-                          f"{path} は XI Forever Offline のフォルダーではありません（config.json、ランチャー、server フォルダーの"
-                          f"いずれかがありません）。")
+            return f"{path} is not an XI Forever Offline folder (no config.json, launcher or server folder in it)."
         err = self.open(path)
         if err:
             return err
@@ -142,16 +135,12 @@ class App:
         import webview
         title = f"{APP_NAME} {__version__} — by {__author__}"
         error = self.open(self.kit) if self.kit else (
-            i18n.L(f"{self.given} is not an XI Forever Offline folder.",
-                   f"{self.given} は XI Forever Offline のフォルダーではありません。") if self.given
-            else i18n.L("I couldn't find it by myself.", "自動では見つかりませんでした。"))
+            f"{self.given} is not an XI Forever Offline folder." if self.given else "I couldn't find it by myself.")
         if error is None:
             self.window = webview.create_window(title, self.url, width=1400, height=900, min_size=(900, 600),
                                                 background_color="#12151c", js_api=PageApi(self))
         else:
-            page = (CHOOSE_PAGE.replace("__ERROR__", _html(error)).replace("__AUTHOR__", __author__)
-                    .replace("__LANG__", i18n.lang()).replace("__ASK__", i18n.L(*CHOOSE_ASK))
-                    .replace("__CHOOSE__", i18n.L(*CHOOSE_BUTTON)))
+            page = CHOOSE_PAGE.replace("__ERROR__", _html(error)).replace("__AUTHOR__", __author__)
             self.window = webview.create_window(title, html=page, width=760, height=520, background_color="#12151c",
                                                 js_api=PageApi(self))
         try:
@@ -213,16 +202,12 @@ def main(argv=None):
         App(args.kit, args.db_port, args.backup_dir).run()
     except Exception as e:
         traceback.print_exc()
-        text = i18n.L("The editor could not open its window:", "エディターのウィンドウを開けませんでした：") + \
-            f"\n\n{type(e).__name__}: {e}"
+        text = f"The editor could not open its window:\n\n{type(e).__name__}: {e}"
         if "webview2" in str(e).lower() or "edgechromium" in str(e).lower() or "clr" in str(e).lower():
-            text += i18n.L(f"\n\nIt needs Microsoft Edge WebView2 (part of Windows 10/11): {WEBVIEW2_URL}",
-                           f"\n\nMicrosoft Edge WebView2（Windows 10/11 に含まれています）が必要です：{WEBVIEW2_URL}")
+            text += f"\n\nIt needs Microsoft Edge WebView2 (part of Windows 10/11): {WEBVIEW2_URL}"
         if "python.runtime" in str(e).lower():
-            text += i18n.L("\n\nWindows may be blocking the downloaded files: right-click the zip, choose Properties, tick "
-                           "Unblock, then unzip it again.",
-                           "\n\nダウンロードしたファイルを Windows がブロックしているかもしれません。zip を右クリックして"
-                           "「プロパティ」を開き、「許可する」にチェックを入れてから、もう一度展開してください。")
+            text += ("\n\nWindows may be blocking the downloaded files: right-click the zip, choose Properties, tick "
+                     "Unblock, then unzip it again.")
         _message(text)
         return 1
     return 0
