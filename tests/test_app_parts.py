@@ -99,6 +99,62 @@ class MoveItemTests(unittest.TestCase):
         self.assertIn((0, 4), c.items, "nothing moved")
 
 
+class KitFolderTests(unittest.TestCase):
+    """The world folder the desktop app accepts (made-up folders in a temp directory)."""
+
+    def make(self, server_dir=None, bom=False, passport=True):
+        import json
+        tmp = tempfile.mkdtemp(prefix="xifedit-kit-")
+        self.addCleanup(shutil.rmtree, tmp)
+        kit = os.path.join(tmp, "XI Forever Offline")
+        os.makedirs(kit)
+        cfg = {"db_user": "u", "db_pass": "p", "db_name": "xiforever"}
+        if server_dir:
+            cfg["server_dir"] = server_dir
+        with open(os.path.join(kit, "config.json"), "w", encoding="utf-8-sig" if bom else "utf-8") as handle:
+            json.dump(cfg, handle)
+        if passport:
+            open(os.path.join(kit, "launcher_passport.py"), "w").close()
+        return tmp, kit
+
+    def test_server_in_the_world_folder(self):
+        from xifedit.desktop import is_kit
+        _, kit = self.make()
+        self.assertFalse(is_kit(kit))
+        os.makedirs(os.path.join(kit, "server", "scripts"))
+        self.assertTrue(is_kit(kit))
+
+    def test_server_where_config_json_puts_it(self):
+        from xifedit.desktop import is_kit, kit_problem
+        tmp = tempfile.mkdtemp(prefix="xifedit-srv-")
+        self.addCleanup(shutil.rmtree, tmp)
+        _, kit = self.make(server_dir=tmp)
+        self.assertIn(tmp, kit_problem(kit))
+        os.makedirs(os.path.join(tmp, "scripts"))
+        self.assertTrue(is_kit(kit))
+
+    def test_config_json_saved_with_a_bom(self):
+        from xifedit.desktop import is_kit
+        _, kit = self.make(bom=True)
+        os.makedirs(os.path.join(kit, "server", "scripts"))
+        self.assertTrue(is_kit(kit))
+
+    def test_the_folder_around_the_world_folder(self):
+        from xifedit.desktop import kit_in
+        outer, kit = self.make()
+        os.makedirs(os.path.join(kit, "server", "scripts"))
+        self.assertEqual(kit_in(outer), kit)
+        self.assertEqual(kit_in(kit), kit)
+        self.assertIsNone(kit_in(os.path.join(kit, "server")))
+
+    def test_says_what_is_missing(self):
+        from xifedit.desktop import kit_problem
+        outer, kit = self.make(passport=False)
+        self.assertIn("config.json", kit_problem(outer))
+        self.assertIn("launcher_passport.py", kit_problem(kit))
+        self.assertIn("isn't there", kit_problem(os.path.join(outer, "nope")))
+
+
 class InstallTests(unittest.TestCase):
     """The one-click install, into a fake kit: <kit>\\Ashita and <kit>\\server, with a launcher-style script."""
 

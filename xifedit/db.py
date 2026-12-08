@@ -23,7 +23,7 @@ class EditorError(Exception):
 def load_config(kit):
     path = os.path.join(kit, "config.json")
     try:
-        with open(path, "r", encoding="utf-8") as handle:
+        with open(path, "r", encoding="utf-8-sig") as handle:      # as the launcher reads it (a BOM is fine)
             cfg = json.load(handle)
     except (OSError, ValueError) as e:
         raise EditorError(f"Could not read {path}: {e}")
@@ -121,8 +121,19 @@ class Database:
         if not self.reachable():
             raise EditorError("The world's database is not running. Press 'Start database' (or start the world in "
                               "the launcher, then stop it).")
-        conn = pymysql.connect(host=self.host, port=self.port, user=self.cfg["db_user"], password=self.cfg["db_pass"],
-                               database=self.cfg["db_name"], autocommit=False, charset="utf8mb4")
+        # time limits: a database that takes the connection and then never answers is an error the page shows, not a
+        # page that stays on "Loading..." (seen 2026-12-06 on a player's PC)
+        try:
+            conn = pymysql.connect(host=self.host, port=self.port, user=self.cfg["db_user"],
+                                   password=self.cfg["db_pass"], database=self.cfg["db_name"], autocommit=False,
+                                   charset="utf8mb4", connect_timeout=10, read_timeout=60, write_timeout=60)
+        except pymysql.err.OperationalError as e:
+            if "timed out" not in str(e):
+                raise
+            raise EditorError("The database took the editor's connection but sent nothing back within a minute. "
+                              "Something on this PC may be holding that connection up: security software (antivirus "
+                              "or firewall) is the usual one. Allow XIForeverCharEditor.exe in it, then start the "
+                              "editor again.") from e
         return QmarkConnection(conn)
 
     # -- backups (the launcher's format: its Co-op page's Restore puts them back) --

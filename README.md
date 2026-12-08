@@ -60,6 +60,18 @@ It also comes as a window **inside the game**: an Ashita add-on that edits your 
 **New in 2.1.0**
 - **Japanese (日本語).** Switch the whole editor to Japanese with the buttons at the top. Game names (jobs, items, spells, key items, titles, quests, missions, merits, places) are the Japanese game's own, read from your FFXI client; quests and key items also show the client's Japanese summary when you point at them. Item search finds Japanese names in hiragana or katakana. See [日本語版](README.ja.md).
 
+**New in 2.0.6:** the Feature Unlocks tab has an **Assaults cleared** list: all 52 assaults by area, ticked as cleared as finishing them does, without touching the orders you hold. The in-game window clears them too, one at a time or a whole area at once; taking one back stays the desktop app's. Update the add-on on the app's In-game add-on tab, then restart the world.
+
+**New in 2.0.5:** the runic portals on the Feature Unlocks tab (and in the game) are now also called what most players know them as: the staging points. Their note lists every way the game lets you make the trip, 200 Imperial Standing included.
+
+**New in 2.0.4:** the app finds your XI Forever Offline folder when the launcher's setup put the game server in a folder of its own (config.json's `server_dir`). If a folder is refused, the message says what is missing. Picking the folder around it (an unzipped "XI Forever Offline" inside one of the same name) works too.
+
+**New in 2.0.3:** the app no longer sits on "Loading" without a word when the database doesn't answer: after a minute it says so (security software holding up its connection is the usual cause). `%LOCALAPPDATA%\XIForeverCharEditor\editor.log` now notes each step it takes, so a problem report can show where it stopped.
+
+**New in 2.0.2:** a mission jump now gives the key items those missions hand out, as the world's own `!skipmissions` does. Jumping Treasures of Aht Urhgan past Immortal Sentries gives its mercenary badge, which the Runic Portal, the staging points and Assault need. In the app and in the game: update the add-on on the app's In-game add-on tab, then restart the world.
+
+**New in 2.0.1:** the in-game editor no longer refuses a world whose co-op was never switched on ("works only in an XI: Forever Offline world"). Update the app, press **Update to v2.0.1** on its In-game add-on tab, then restart the world.
+
 **New in 2.0.0**
 - **The in-game editor, 2.0.0:** the editor's tabs in an Ashita window, for your own world on this PC. The app's new **In-game add-on** tab installs it, updates it and takes it out again.
 - **An item browser** on the Items & Points tab: the auction house's categories, filters for job, level, Rare, Ex and what can be given, and sorting by name or level.
@@ -103,10 +115,10 @@ The in-game add-on works the same way: see [its README](ingame/README.md#japanes
 |---|---|
 | Identity | Name, race and gender, face (picked from the character creation portraits), size. Allegiance (nation). Send the character back to its home point. |
 | Jobs | Level of every job, unlocking and locking jobs, main and support job. |
-| Feature Unlocks | Level cap and Limit Breaks, support jobs, Gobbiebag, Mog Locker, Mog Sack, Mog House exits, outpost warps, runic portals, Home Point and Survival Guide warps, automaton attachments. |
+| Feature Unlocks | Level cap and Limit Breaks, support jobs, Gobbiebag, Mog Locker, Mog Sack, Mog House exits, outpost warps, runic portals (staging points), Home Point and Survival Guide warps, automaton attachments, assaults cleared. |
 | Spells | Single spells, or every spell the levels allow, for all jobs or for one job. |
 | Skills | Combat and magic skills up to what the character's jobs allow, one by one or all at once. Quest weapon skills. Craft levels and guild ranks. |
-| Missions | How far the nation's story, Rise of the Zilart and Treasures of Aht Urhgan are done, with the nation rank and titles they give. |
+| Missions | How far the nation's story, Rise of the Zilart and Treasures of Aht Urhgan are done, with the nation rank, titles and key items they give. |
 | Merits | Merit upgrades and unspent merit points. |
 | Items & Points | Give items to any bag from an item browser: the auction house's categories (gear it doesn't sell is filed by its weapon skill or slot), search by name, filters for job, level, Rare, Ex and what can be given, sorted by name or level. Set gil. The delivery box: see what waits there, take things out, or send items and gil by mail. Conquest points, Imperial Standing, assault points, Zeni and guild points. |
 | Bags | Two bags side by side (or one), every item on one screen, with its game icon and item window; sorted by bag order, name, time got, type, level or quantity. Drag items between bags to move them, at once. Remove items one by one or several at once: queued while the world is stopped, at once in the game while you play. |
@@ -174,7 +186,7 @@ A hardcore character can be edited, with a warning.
 | Skills | Each job's rank in a skill (A+ … G) and the cap per rank and level come from the world's `server\data\skills.yaml`, with the era module's changes (`server\modules\era\data\skills.yaml`: the ranks from before the 2014–2015 updates). A skill goes up to the highest cap among the character's jobs at their current levels, as skill gained on one job stays. "Every skill to its cap" runs after the level changes in the same batch and only raises. The automaton's skills are left out. |
 | Crafts | Fishing and the eight crafts, 0–100. The guild rank goes with the level (Amateur up to 10 … Veteran 91–100), as the guild tests would have given it. Crafts above `CRAFT_COMMON_CAP` share `CRAFT_SPECIALIZATION_POINTS` (`server\settings\map.lua`). Expert (110) needs a later mini-quest and is left out. |
 | Weapon skills | The quest weapon skills (Steel Cyclone, Mercy Stroke…). Learning one flags its quest complete; flagging the quest does the same the other way. |
-| Missions | Done in order from the first: the missions are flagged complete, their progress variables cleared, and the next one becomes current (a nation's next mission is taken from a gate guard). The nation rank is the highest the done missions give, rank points reset. Titles are given; key items and gil are not. |
+| Missions | Done in order from the first: the missions are flagged complete, their progress variables cleared, and the next one becomes current (a nation's next mission is taken from a gate guard). The nation rank is the highest the done missions give, rank points reset. Titles are given, and so are the key items the missions hand out, less the ones a done mission uses up (as the world's own `!skipmissions` does): Treasures of Aht Urhgan's mercenary badge, for one, which Runic Portals and Assault need. Gil is not given, and missions marked not done keep their key items. |
 | Merits | Each merit up to its own maximum and its category's shared one, from the world's `server\data\merits.yaml` with the era module's changes. Merits of jobs outside the era are left out. The merit points upgrades cost aren't taken. |
 | Points | 0 to 9,999,999 each, only those of the era's expansions. |
 | Delivery box | Items and gil sent to the incoming box arrive as mail from a name you choose, in stacks, the way the launcher sends them; the server numbers them and the box shows 8 at a time. The Rare rule counts what waits in the box. **Collect** takes a delivery out the way the game does: into the Inventory (gil into the gil), keeping its charges. **Remove** deletes it. Both also work on every delivery at once (**Collect all**, **Remove all**) or on the ones you tick; what doesn't fit in the Inventory, or a second Rare item, stays in the box. What the character sent is shown only. While the box is full, the server numbers each new delivery one higher than the last, and it reads those numbers only up to 255: past that, taking anything out fails in the game with "You can only hold one item of that type". Whenever it changes the box, the editor numbers what waits from 8 again; **Repair numbering** does just that, and **Collect gil** turns the waiting gil (auction sales) into the character's gil. Sending stops where the numbers would pass 255, and restoring a backup numbers what waits from 8 too. |
@@ -186,7 +198,7 @@ A hardcore character can be edited, with a warning.
 | Gobbiebag | Parts I–X: the quests are flagged and the inventory and satchel grow 5 slots per part, never below the world's `START_INVENTORY`. |
 | Mog Locker | Never opened, lease run out, or leased for a number of days or for good, Al Zahbi only or all areas. Opening it gives 30 slots. (ToAU) |
 | Mog Sack | Not bought, or 30–80 slots. The 9,980 gil it costs in the game isn't charged. |
-| Outposts, runic portals | Outpost warps of the character's nation; the six runic portals (ToAU). Using them still needs what the game asks: the region in allied hands, assault orders or a permit. |
+| Outposts, runic portals | Outpost warps of the character's nation; the six runic portals (ToAU), the staging points the Runic Portal in Whitegate takes you to. Using them still needs what the game asks: the region in allied hands for an outpost; for a staging point, assault orders, a Runic Portal Use Permit or 200 Imperial Standing (free with the Captain badge). |
 
 </details>
 

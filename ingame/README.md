@@ -1,6 +1,6 @@
 # XI Forever Character Editor, in the game
 
-The character editor as a window inside the game, for **XI: Forever Offline only, on your own world on this PC**. Version 2.0.0 has the desktop app's editing, tab for tab, as far as the server can change it while you play ([what it can't do](#what-only-the-desktop-app-does)). It comes with the desktop app, whose **In-game add-on** tab installs it with one button: see [Install](#install).
+The character editor as a window inside the game, for **XI: Forever Offline only, on your own world on this PC**. Version 2.0.6 has the desktop app's editing, tab for tab, as far as the server can change it while you play ([what it can't do](#what-only-the-desktop-app-does)). It comes with the desktop app, whose **In-game add-on** tab installs it with one button: see [Install](#install).
 
 ![The in-game editor: the Jobs tab, with changes waiting in Pending changes](../docs/ingame/01-jobs-and-pending-changes.png)
 
@@ -12,7 +12,7 @@ The character editor as a window inside the game, for **XI: Forever Offline only
 - **Quests:** every quest log of the era, set to not started, active or complete (a quest that unlocks a job, support jobs or a level cap does that too).
 - **Nation & missions:** allegiance, the missions done in each log (with their titles and nation rank), and fame.
 - **Key items & titles:** give or take key items; earn titles and pick the one shown.
-- **Points & unlocks:** conquest points and the other point balances, unspent merit points, the Gobbiebag, Mog Sack and Mog Locker, and warps (outposts, runic portals, Home Points, Survival Guides) and automaton attachments.
+- **Points & unlocks:** conquest points and the other point balances, unspent merit points, the Gobbiebag, Mog Sack and Mog Locker, and warps (outposts, runic portals for the staging points, Home Points, Survival Guides), automaton attachments and assaults cleared.
 - **Desktop app only:** a list of what the in-game editor can't do, inside the game itself (see [below](#what-only-the-desktop-app-does)).
 
 The window is laid out like the desktop app: tabs on the left, the tab in the middle, and **Pending changes** on the right. Edits wait there until you press Apply; then they go to the server one at a time, top to bottom. The server checks each one again before it changes anything, with the desktop app's rules, and an error stops the rest so you can fix it or take it off. When a change breaks a game rule that the desktop app lets you bypass (a second Rare item, a job unlocked without its quest...), it waits with a **Bypass** button. Level edits are refused in a fight and while your level is synced or restricted.
@@ -37,7 +37,7 @@ Some changes can't be made while the character is logged in, so the in-game edit
 | Levels of jobs other than the one you're on, and locking a job again | The server changes only the level of your current job. Change jobs at your Mog House to set another job's level in the game. |
 | Single merit upgrades | In the game, set unspent merit points under **Points & unlocks** and spend them at a moogle. |
 | The delivery box row by row (collecting or removing one delivery), mailing gil, repairing the box's numbering | In the game, **Collect all** (Bags) and mailing items (Items & Gil) work. |
-| Closing warps (outposts, runic portals, Home Points, Survival Guides) and locking automaton attachments | The game opens them only; taking them back is the app's. |
+| Closing warps (outposts, runic portals, Home Points, Survival Guides) locking automaton attachments, and un-clearing assaults | The game opens them only; taking them back is the app's. |
 | Setting a quest that unlocked a job or support jobs back to not done | That would lock the job again. |
 | Sending the character to its home point | It's for a character stuck where it can't move. In the game, warp home the usual way. |
 | Backups and restoring them | The app saves one before every Apply. The in-game editor makes no backups, so back up with the app (or the launcher) before big changes. |
@@ -100,11 +100,11 @@ The in-game editor has two halves, and both are needed:
 - **the server module** `server/xifedit.lua`, which the world loads when it starts and which makes the changes;
 - **the Ashita add-on** `addon/xifedit/xifedit.lua`, the window you see in the game.
 
-They share the desktop app's version number (2.0.0). Use both halves from the same version: when they differ, the add-on's header says "World has v…: restart the world".
+They share the desktop app's version number (2.0.6). Use both halves from the same version: when they differ, the add-on's header says "World has v…: restart the world".
 
 ### With the desktop app (one button)
 
-1. Download the [XI Forever Character Editor](../README.md#download) 2.0.0 or later and start it.
+1. Download the [XI Forever Character Editor](../README.md#download) 2.0.6 or later and start it.
 2. Open its **In-game add-on** tab. It shows what's installed and the version the app carries.
 3. Press **Install the add-on** (or **Update to v…**). Leave **Load it with the game** ticked to have the add-on start with the game.
 4. Restart the world so it loads the server half: **STOP** in the launcher, then **PLAY**.

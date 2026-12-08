@@ -107,7 +107,7 @@ def make_handler(service, token, port, updater=None):
                 "/api/update": lambda: updater.check(force=q.get("force") == "1"),
                 "/api/ingame": lambda: service.ingame(),
             }
-            return self._run(routes.get(url.path))
+            return self._run(routes.get(url.path), url.path)
 
         def do_POST(self):
             if not self._host_ok() or self.headers.get("X-Editor-Token") != token or \
@@ -129,24 +129,49 @@ def make_handler(service, token, port, updater=None):
                 "/api/start-db": lambda: service.start_db(),
                 "/api/stop-db": lambda: service.stop_db(),
                 "/api/lang": lambda: service.set_lang(str(body.get("lang"))),
+                "/api/log": lambda: page_said(body.get("text")),
                 "/api/ingame": lambda: service.ingame_action(str(body.get("action")), body.get("autoload", True) is not False),
                 "/api/update": lambda: (updater.install() if body.get("action") == "install"
                                         else updater.set_enabled(bool(body.get("on")))),
             }
-            return self._run(routes.get(urlparse(self.path).path))
+            return self._run(routes.get(urlparse(self.path).path), urlparse(self.path).path)
 
-        def _run(self, fn):
+        def _run(self, fn, path=""):
             if fn is None:
                 return self._send(404, {"error": "not found"})
+            # each step the page asks for goes in the log with how long it took (not the status check the page
+            # repeats every 15 seconds, and no character data): a step that never ends shows as one with no "done"
+            quiet = path in QUIET
+            if not quiet:
+                log(f"{self.command} {path} ...")
+            started = time.monotonic()
             try:
-                return self._send(200, fn())
+                result = fn()
+                if not quiet:
+                    log(f"{self.command} {path} done ({time.monotonic() - started:.1f} s)")
+                return self._send(200, result)
             except (EditorError, EditError, UpdateError) as e:
+                log(f"{self.command} {path} refused ({time.monotonic() - started:.1f} s): {e}")
                 return self._send(409, {"error": str(e)})
             except Exception as e:                   # show it on the page, keep the server alive
+                log(f"{self.command} {path} failed ({time.monotonic() - started:.1f} s): {type(e).__name__}: {e}")
                 traceback.print_exc()
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
 
     return Handler
+
+
+QUIET = ("/api/status", "/api/log")
+
+
+def log(text):
+    print(time.strftime("%Y-%m-%d %H:%M:%S ") + text, flush=True)
+
+
+def page_said(text):
+    """An error the page itself ran into (window.onerror): into the log beside the steps."""
+    log("page: " + " ".join(str(text)[:500].split()))
+    return {}
 
 
 class EditorHTTPServer(ThreadingHTTPServer):

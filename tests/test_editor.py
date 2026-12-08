@@ -370,6 +370,25 @@ class EditorTests(unittest.TestCase):
         self.svc.apply(self.char, [{"op": "attachment", "item": got[0], "on": False}])
         self.assertEqual(self.svc.state(self.char)["attachments"], got[1:])
 
+    def test_assaults(self):
+        cat = self.svc.catalog()
+        self.assertEqual(len(cat["assaults"]), 52)
+        self.assertEqual(cat["assaults"][28], {"id": 29, "name": "Operation: Black Pearl", "area": "Lebros"})
+        conn = self.svc.db.connect()
+        cur = conn.cursor()
+        cur.execute("UPDATE chars SET assault = ? WHERE charid = ?", (bytes([7, 0]) + bytes(128), self.char))
+        conn.commit()                                                     # holding the orders for assault 7
+        self.svc.apply(self.char, [{"op": "assault", "mission": "all", "on": True}])
+        self.assertEqual(self.svc.state(self.char)["assaults"], list(range(1, 53)))
+        r = self.svc.apply(self.char, [{"op": "assault", "mission": 33, "on": False}])
+        self.assertTrue(any("Saving Private Ryaaf" in l["text"] for l in r["log"]))
+        self.assertNotIn(33, self.svc.state(self.char)["assaults"])
+        cur.execute("SELECT assault FROM chars WHERE charid = ?", (self.char,))
+        blob = bytes(cur.fetchone()[0])
+        conn.close()
+        self.assertEqual((len(blob), blob[:2], blob[2 + 33], blob[2 + 52], blob[2 + 53]), (130, bytes([7, 0]), 0, 1, 0))
+        self.assertTrue(self.plan({"op": "assault", "mission": 53, "on": True})["errors"])
+
     def test_points_and_send_home(self):
         col = self.svc.catalog()["points"][0]["column"]
         self.svc.apply(self.char, [{"op": "set_points", "column": col, "amount": 5000}])
@@ -404,6 +423,26 @@ class EditorTests(unittest.TestCase):
         self.svc.apply(self.char, [{"op": "set_nation", "nation": other}])
         self.assertEqual(self.svc.state(self.char)["nation"], other)
         self.assertEqual(self.plan({"op": "set_missions", "log": other, "done": 1})["errors"], [])
+
+    def test_toau_jump_gives_the_mercenary_badge(self):
+        """Jumping past Immortal Sentries gives its Private Second Class badge (the mercenary rank that Runic Portals
+        and the staging points ask for), not the Supplies Package that mission uses up; a later badge is kept."""
+        ki = self.svc.rules.key_items
+        psc, pfc, pack = ki["PSC_WILDCAT_BADGE"], ki["PFC_WILDCAT_BADGE"], ki["SUPPLIES_PACKAGE"]
+        held = lambda: set(self.svc.state(self.char)["key_items"])
+        self.svc.apply(self.char, [{"op": "set_missions", "log": 4, "done": 0}, {"op": "key_item", "ki": psc, "on": False},
+                                   {"op": "key_item", "ki": pfc, "on": False}, {"op": "key_item", "ki": pack, "on": False}])
+        self.svc.apply(self.char, [{"op": "set_missions", "log": 4, "done": 1}])     # through 1: the package, for 2
+        self.assertIn(pack, held())
+        self.assertNotIn(psc, held())
+        self.svc.apply(self.char, [{"op": "set_missions", "log": 4, "done": 5}])
+        self.assertIn(psc, held())
+        self.svc.apply(self.char, [{"op": "set_missions", "log": 4, "done": 0}, {"op": "key_item", "ki": pack, "on": False},
+                                   {"op": "key_item", "ki": psc, "on": False}, {"op": "key_item", "ki": pfc, "on": True}])
+        self.svc.apply(self.char, [{"op": "set_missions", "log": 4, "done": 5}])
+        self.assertNotIn(psc, held())                                               # promoted already: no second badge
+        self.assertNotIn(pack, held())                                              # used up within the jump
+        self.svc.apply(self.char, [{"op": "set_missions", "log": 4, "done": 0}, {"op": "key_item", "ki": pfc, "on": False}])
 
     def test_merit_caps(self):
         cat = next(c for c in self.svc.catalog()["merit_categories"] if not c["job"] and len(c["merits"]) > 1)

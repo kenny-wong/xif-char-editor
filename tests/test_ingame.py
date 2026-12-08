@@ -17,6 +17,7 @@ except ImportError:                       # the tests need lupa; skip without it
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.join(ROOT, "ingame", "server", "xifedit.lua")
 ADDON = os.path.join(ROOT, "ingame", "addon", "xifedit", "xifedit.lua")
+KIT_SCRIPTS = os.environ.get("XIF_KIT_SCRIPTS", r"D:\XIForeverOffline\server\scripts")
 SERVER_VERSION = re.search(r"^local VERSION = '([^']+)'", open(SERVER, encoding="utf-8").read(), re.M).group(1)
 
 
@@ -107,7 +108,10 @@ class ServerModuleTests(unittest.TestCase):
             coop_file = "return { hosting = false, world = 'w' }"   -- modules/custom/lua/coop_config.lua (nil: no file)
             xi.coop = { isGuest = function(p) return false end }     -- XI: Forever Offline's co-op script (coop.lua)
             loadfile = function(path)
-                if path ~= 'modules/custom/lua/coop_config.lua' or coop_file == nil then return nil end
+                if path ~= 'modules/custom/lua/coop_config.lua' or coop_file == nil then
+                    return nil, 'cannot open ' .. path    -- (LuaJIT's words for a file that isn't there)
+                end
+                if coop_file == false then return nil, path .. ':1: unexpected symbol' end  -- (a file that won't load)
                 return load(coop_file)
             end
             function make_player(guest)  -- (a player as the module sees one)
@@ -214,6 +218,11 @@ class ServerModuleTests(unittest.TestCase):
                 function p:getTeleport(t) return 0 end
                 function p:hasAttachment(i) return self.attach[i] == true end
                 function p:unlockAttachment(i) self.attach[i] = true end
+                p.assaultNow, p.assaultDone = 0, {}                  -- as the game: completing clears the order in hand
+                function p:getCurrentAssault() return self.assaultNow end
+                function p:addAssault(id) self.assaultNow = id end
+                function p:hasCompletedAssault(id) return self.assaultDone[id] == true end
+                function p:completeAssault(id) self.assaultNow = 0; self.assaultDone[id] = true end
                 local plainVar = p.getCharVar
                 function p:getCharVar(name) if self.vars[name] then return self.vars[name] end return plainVar(self, name) end
                 function p:setCharVar(name, v) self.vars[name] = v end
@@ -666,6 +675,43 @@ class ServerModuleTests(unittest.TestCase):
         said = self.run_cmd("query quests 0", player=p)
         self.assertEqual(said, ["xifedit:qs|log=0,41=1,60=2", "xifedit:end|query"])
 
+    def test_missions_hand_out_their_lasting_key_items(self):
+        """What a jump marks done hands out its key items, less what a done mission takes back; no second mercenary
+        badge for one promoted already; un-done missions don't take theirs back (and say so)."""
+        self.lua.execute("""
+            xi.keyItem.SUPPLIES_PACKAGE, xi.keyItem.PSC_WILDCAT_BADGE = 1001, 780
+            xi.keyItem.PFC_WILDCAT_BADGE, xi.keyItem.RAILLEFALS_LETTER = 781, 1002
+        """)
+        kis = self.module.missionKeyItems[0]
+        kis.SMASH_THE_ORCISH_SCOUTS = self.lua.eval("{ { 'SUPPLIES_PACKAGE' }, {} }")
+        kis.BAT_HUNT = self.lua.eval("{ { 'PSC_WILDCAT_BADGE', 'RAILLEFALS_LETTER' }, { 'SUPPLIES_PACKAGE' } }")
+        p = self.player()
+        said = self.joined(self.run_cmd("missions 0 1", player=p))
+        self.assertIn("Key item 'Supplies Package' given (Smash the Orcish Scouts).", said)
+        self.assertTrue(p.kis[1001] and p.kis[780] is None)
+        p = self.player()
+        self.run_cmd("missions 0 2", player=p)
+        self.assertEqual((p.kis[1001], p.kis[780], p.kis[1002]), (None, True, True))
+        said = self.joined(self.run_cmd("missions 0 0", player=p))
+        self.assertIn("not taken back", said)
+        self.assertTrue(p.kis[780])
+        p = self.player()
+        p.kis[781] = True                                                   # promoted to Private First Class
+        self.run_cmd("missions 0 2", player=p)
+        self.assertEqual((p.kis[780], p.kis[1002]), (None, True))
+
+    @unittest.skipUnless(os.path.isdir(KIT_SCRIPTS), "the world's mission scripts are not on this PC")
+    def test_mission_key_items_match_the_desktop_reading(self):
+        from xifedit import gamedata as G
+        reading = G.missions(KIT_SCRIPTS)
+        table = self.module.missionKeyItems
+        for log in (0, 1, 2, 3, 4):
+            ours = {e: (list(v[1].values()), list(v[2].values())) for e, v in table[log].items()}
+            want = {m["enum"]: (m["gives"], m["takes"]) for m in reading[log] if m["gives"] or m["takes"]}
+            self.assertEqual({e: ours[e] for e in ours}, {e: want[e] for e in ours}, log)
+            if log == 4:
+                self.assertEqual(ours["IMMORTAL_SENTRIES"], (["PSC_WILDCAT_BADGE"], ["SUPPLIES_PACKAGE"]))
+
     def test_missions_done_through_with_rank(self):
         p = self.player()
         said = self.run_cmd("missions 0 3", player=p)
@@ -702,6 +748,22 @@ class ServerModuleTests(unittest.TestCase):
                          "xifedit:done|Title 'Tried And Tested Knight' earned. Shown title set to 'Tried And Tested Knight'.")
         self.assertEqual(self.run_cmd("query titles", player=p), ["xifedit:ti|cur=209,209", "xifedit:end|query"])
         self.assertEqual(self.run_cmd("query kis", player=p), ["xifedit:kis|", "xifedit:end|query"])
+
+    def test_fame_query(self):
+        p = self.player()
+        p.fame[0], p.fame[1], p.fame[3], p.fame[5] = 613, 275, 340, 20
+        said = self.run_cmd("query fame", player=p)
+        self.assertEqual(said, ["xifedit:fame|0=613/9,1=275/4,2=0/1,3=340/5,4=0/1,5=20/1", "xifedit:end|query"])
+        # Abyssea's nine and Adoulin only in an era that has them (a longer answer would go on in more "fame|" lines)
+        self.lua.execute("xi.settings.main.ENABLE_ABYSSEA = 1; xi.settings.main.ENABLE_SOA = 1")
+        p.fame[15] = 500
+        said = self.run_cmd("query fame", player=p)
+        self.assertEqual(said[-1], "xifedit:end|query")
+        self.assertTrue(all(line.startswith("xifedit:fame|") for line in said[:-1]))
+        areas = ",".join(line[len("xifedit:fame|"):] for line in said[:-1]).split(",")
+        self.assertEqual([a.split("=")[0] for a in areas], [str(n) for n in range(16)])
+        self.assertIn("15=500/7", areas)
+        self.assertTrue(all(len(line) <= 150 for line in said))
 
     def test_points_and_merits(self):
         self.lua.execute("xi.settings.main.ENABLE_TOAU = 1")              # Aht Urhgan's points, locker, portals
@@ -750,6 +812,23 @@ class ServerModuleTests(unittest.TestCase):
         self.assertIn("xifedit:hp|33", said)
         self.assertEqual(said[-1], "xifedit:end|query")
 
+    def test_assaults_clear_but_keep_the_order_in_hand(self):
+        self.lua.execute("xi.settings.main.ENABLE_TOAU = 1")
+        p = self.player()
+        p.assaultNow = 12                                                  # holding Preemptive Strike's orders
+        self.assertEqual(self.run_cmd("assault 1 on", player=p)[0], "xifedit:done|Assault cleared: Leujaoam Cleansing.")
+        self.assertEqual(p.assaultNow, 12)
+        said = self.run_cmd("assault area11 on", player=p)[0]
+        self.assertEqual(said, "xifedit:done|Assaults cleared: all 10.")
+        self.assertEqual([i for i in range(1, 53) if p.assaultDone[i]], [1] + list(range(11, 21)))
+        self.assertEqual(p.assaultNow, 12)                                 # its own order cleared too, still held
+        self.assertEqual(self.run_cmd("assault area51 on", player=p)[0],
+                         "xifedit:done|Assaults cleared: Nyzul Isle Investigation, Nyzul Isle Uncharted Area Survey.")
+        self.assertEqual(self.run_cmd("assault 1 on", player=p)[0], "xifedit:done|Already cleared: nothing to do.")
+        self.assertIn("Use the desktop app", self.joined(self.run_cmd("assault 1 off", player=p)))
+        self.assertTrue(self.run_cmd("assault 53 on", player=p)[0].startswith("xifedit:error|There is no assault 53"))
+        self.assertIn("xifedit:as|1,11,12,13,14,15,16,17,18,19,20,51,52", self.run_cmd("query unlocks", player=p))
+
     def test_delivery_send_and_collect_all(self):
         self.lua.execute("""
             mailed = {}
@@ -784,7 +863,7 @@ class ServerModuleTests(unittest.TestCase):
         self.assertTrue(said[0].startswith("xifedit:error|The server could not read its item list"), said[0])
 
     def test_edits_refused_like_everything_else(self):
-        for coop, guest in (("return { hosting = true, world = 'w' }", False), (self.PRIVATE, True), (None, False)):
+        for coop, guest in (("return { hosting = true, world = 'w' }", False), (self.PRIVATE, True), (False, False)):
             p = self.lua.eval(f"make_player({'true' if guest else 'false'})")
             said = self.run_cmd("gil 1", coop=coop, player=p)
             self.assertTrue(said[0].startswith("xifedit:refused|"))
@@ -804,13 +883,20 @@ class ServerModuleTests(unittest.TestCase):
         self.assertTrue(said[0].startswith("xifedit:refused|hosting|"))
 
     def test_not_an_xifo_world_refuses(self):
-        """No co-op file from the launcher (another server), a broken one, or no co-op script: refused, for everyone."""
-        for coop in (None, "error('broken')", "return 'x'", "return { world = 'w' }"):
+        """A co-op file the launcher didn't write (broken, or the wrong shape), or no co-op script: refused, for everyone."""
+        for coop in (False, "error('broken')", "return 'x'", "return { world = 'w' }"):
             said = self.run_cmd("hello", coop=coop)
             self.assertEqual(len(said), 1, coop)
             self.assertTrue(said[0].startswith("xifedit:refused|notxifo|"), coop)
         self.lua.execute("xi.coop = nil")
         self.assertTrue(self.run_cmd("state")[0].startswith("xifedit:refused|notxifo|"))
+        self.assertTrue(self.run_cmd("state", coop=None)[0].startswith("xifedit:refused|notxifo|"))
+
+    def test_co_op_never_switched_on_is_private(self):
+        """The launcher writes coop_config.lua only once co-op has been switched on: no file is a private world."""
+        self.assertEqual(self.run_cmd("hello", coop=None), ["xifedit:hello|" + SERVER_VERSION + "|private"])
+        self.assertTrue(self.run_cmd("state", coop=None)[0].startswith("xifedit:char|"))
+        self.assertTrue(self.run_cmd("state", coop=None, guest=True)[0].startswith("xifedit:refused|visitor|"))
 
     def test_visitor_refused(self):
         said = self.run_cmd("state", guest=True)              # the character variable alone is enough

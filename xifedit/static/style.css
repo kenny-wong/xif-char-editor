@@ -89,6 +89,7 @@ button.bypass { margin-top: 4px; border-color: var(--warn); color: #ffd9a0; back
 .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
 .bag { margin-bottom: 14px; }
 .bag h4 { margin: 4px 0 6px; }
+.card h4 { margin: 12px 0 6px; font-size: 13px; color: var(--muted); }
 .opt { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 12px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; }
 .faces { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .face { padding: 0; border: 2px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel2); position: relative; cursor: pointer; }

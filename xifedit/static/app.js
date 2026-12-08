@@ -201,6 +201,7 @@ function describe(r) {
       return `${r.on ? "Register" : "Unregister"} Survival Guide: ${h}`; }
     case "attachment": { const a = r.item === "all" ? "all" : c.attachments.find((x) => x.id === r.item)?.name;
       return `${r.on ? "Unlock" : "Lock"} attachment: ${a}`; }
+    case "assault": return `Assault ${r.on ? "cleared" : "not cleared"}: ${r.mission === "all" ? "all" : c.assaults.find((a) => a.id === r.mission)?.name}`;
     case "set_points": return `${c.points.find((p) => p.column === r.column)?.name} → ${num(r.amount)}`;
     case "send_home": return "Send home (to the home point)";
     case "set_nation": return `Allegiance → ${c.nations[r.nation]}`;
@@ -265,6 +266,7 @@ function keyOf(r) {
     case "home_point": return "hp:" + r.point;
     case "survival_guide": return "sg:" + r.guide;
     case "attachment": return "at:" + r.item;
+    case "assault": return "as:" + r.mission;
     case "set_points": return "pt:" + r.column;
     case "set_missions": return "ms:" + r.log;
     case "set_merit": return "mr:" + r.merit;
@@ -281,7 +283,7 @@ function enqueue(r) {
   // everything in the delivery box replaces each delivery queued one by one (or a batch of them)
   if ((r.op === "delivery_collect_all" || r.op === "delivery_remove_all") && !r.slots)
     S.queue = S.queue.filter((x) => !["delivery_collect", "delivery_remove", "delivery_collect_all", "delivery_remove_all"].includes(x.op));
-  for (const [op, f] of [["home_point", "point"], ["survival_guide", "guide"], ["attachment", "item"]])
+  for (const [op, f] of [["home_point", "point"], ["survival_guide", "guide"], ["attachment", "item"], ["assault", "mission"]])
     if (r.op === op && r[f] === "all") S.queue = S.queue.filter((x) => x.op !== op || x === r);
   S.queue.push(r);
   queueChanged();
@@ -427,7 +429,7 @@ async function loadStatus() {
   if (S.lang === "ja" && st.names_ja === false)
     pills.push(`<span class="pill note">Game names come from the FFXI client, which could not be read: they are shown in English</span>`);
   $("#status").innerHTML = pills.join("");
-  const sb = $("#startDb"); if (sb) sb.onclick = async () => { sb.disabled = true; sb.textContent = "Starting…"; try { await api("/api/start-db", {}); await boot(); } catch (e) { banner(esc(e.message), "bad"); } };
+  const sb = $("#startDb"); if (sb) sb.onclick = async () => { sb.disabled = true; sb.textContent = "Starting…"; $("#panel").innerHTML = "<p class='muted'>Starting the database…</p>"; try { await api("/api/start-db", {}); await boot(); } catch (e) { banner(esc(e.message), "bad"); } };
   const xb = $("#stopDb"); if (xb) xb.onclick = async () => { await api("/api/stop-db", {}); await loadStatus(); };
   // the language was changed elsewhere (another tab of the editor): read the names again
   if (was && was !== S.lang && S.catalog) reloadLang();
@@ -449,7 +451,8 @@ async function loadChars() {
 async function boot() {
   try {
     await loadStatus();
-    if (!S.status.db_up) { $("#panel").innerHTML = `<p class='muted'>Start the database to load characters.</p>`; return; }
+    if (!S.status.db_up) { $("#panel").innerHTML = "<p class='muted'>Start the database to load characters.</p>"; return; }
+    if (!S.catalog) $("#panel").innerHTML = "<p class='muted'>Loading characters…</p>";
     S.catalog = await api("/api/catalog");
     await loadChars();
     if (!S.chars.length) { $("#panel").innerHTML = `<p>No characters on your accounts yet.</p>`; return; }
@@ -1301,13 +1304,16 @@ function bindItemTips(p) {
 }
 
 // a card of on/off things (warps, attachments...): one request per item, or one "all" request
+// items with an "area" are listed under a heading per area
 function checklist(op, field, items, have, title, note, attr) {
   const all = queued((r) => r.op === op && r[field] === "all");
   const on = (id) => { const q = queued((r) => r.op === op && r[field] === id); return q ? q.on : all ? all.on : have.includes(id); };
   const n = items.filter((i) => on(i.id)).length;
+  const grid = (list) => `<div class="grid3">${list.map((i) => `<label><input type="checkbox" data-${attr}="${esc(i.id)}" ${on(i.id) ? "checked" : ""}> ${esc(i.name)}</label>`).join("")}</div>`;
+  const areas = [...new Set(items.map((i) => i.area).filter(Boolean))];
   return `<div class="card"><h3>${title} <span class="muted small">${n} of ${items.length}</span></h3>
     <div class="row"><button data-${attr}all="1">All</button><button data-${attr}all="0">None</button></div>
-    <div class="grid3">${items.map((i) => `<label><input type="checkbox" data-${attr}="${esc(i.id)}" ${on(i.id) ? "checked" : ""}> ${esc(i.name)}</label>`).join("")}</div>
+    ${areas.length ? areas.map((a) => `<h4>${esc(a)}</h4>${grid(items.filter((i) => i.area === a))}`).join("") : grid(items)}
     <p class="muted small">${note}</p></div>`;
 }
 function bindChecklist(p, op, field, have, attr, parse = (v) => v) {
@@ -1543,10 +1549,12 @@ const TABS = {
           <div class="grid3">${F.outposts.map((o) => `<label><input type="checkbox" data-op="${o.id}" ${opOn(o.id) ? "checked" : ""}> ${esc(o.name)}</label>`).join("")}</div>
           <p class="muted small">An outpost's warp opens when you talk to its guard. Warping there still needs the region in your nation's (or an ally's) hands, as in the game.
             ${F.unlock_outpost_warps ? "This world's UNLOCK_OUTPOST_WARPS setting already opens some for everyone." : ""}</p></div>
-        ${F.toau ? `<div class="card"><h3>Runic portals</h3>
+        ${F.toau ? `<div class="card"><h3>Runic portals (staging points)</h3>
           <div class="row"><button data-rpall="1">All</button><button data-rpall="0">None</button></div>
           <div class="grid3">${F.runic_portals.map((o) => `<label><input type="checkbox" data-rp="${o.id}" ${rpOn(o.id) ? "checked" : ""}> ${esc(o.name)}</label>`).join("")}</div>
-          <p class="muted small">Attuned portals in Aht Urhgan Whitegate. Using one still needs assault orders or a permit, as in the game.</p></div>` : ""}
+          <p class="muted small">The staging points the Runic Portal in Aht Urhgan Whitegate can take you to. A trip still needs what the game asks: assault orders, a Runic Portal Use Permit, or 200 Imperial Standing (free with the Captain badge).</p></div>` : ""}
+        ${F.toau && c.assaults.length ? checklist("assault", "mission", c.assaults, s.assaults, "Assaults cleared",
+          "Flags each assault as cleared, as finishing it does. A Second Lieutenant or higher who has cleared every assault up to Nyzul Isle Investigation can hold 4 assault tags. Mercenary rank is the Wildcat Badge you hold (Key Items tab); assault points are on the Items &amp; Points tab.", "as") : ""}
         ${checklist("home_point", "point", c.home_points, s.home_points, "Home Point warps",
           "Registered by touching each crystal. This world has the Home Point teleport switched on (a later addition to the game); warping still costs what the crystal asks.", "hp")}
         ${checklist("survival_guide", "guide", c.survival_guides, s.survival_guides, "Survival Guides",
@@ -1589,6 +1597,7 @@ const TABS = {
       bindChecklist(p, "home_point", "point", s.home_points, "hp", Number);
       bindChecklist(p, "survival_guide", "guide", s.survival_guides, "sg");
       bindChecklist(p, "attachment", "item", s.attachments, "at", Number);
+      bindChecklist(p, "assault", "mission", s.assaults, "as", Number);
     },
   },
 
@@ -2120,6 +2129,14 @@ function showTab(tab) {
   if (tab === "ingame") S.ui.ingame = S.ui.igError = null;     // look again: it may have changed outside the app
   render();
 }
+// an error in the page itself: shown in the red bar and written to editor.log beside the steps the page asked for
+function pageError(what) {
+  const text = String(what || "unknown error");
+  try { banner(esc("The page ran into an error: " + text), "bad"); } catch (_) { /* the banner itself failed */ }
+  api("/api/log", { text }).catch(() => {});
+}
+window.addEventListener("error", (e) => pageError(e.message + (e.filename ? ` (${e.filename.split("/").pop()}:${e.lineno})` : "")));
+window.addEventListener("unhandledrejection", (e) => pageError(e.reason && e.reason.message || e.reason));
 document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => showTab(b.dataset.tab));
 document.querySelectorAll("#langPick [data-lang]").forEach((b) => b.onclick = () => setLang(b.dataset.lang));
 $("#applyBtn").onclick = apply;

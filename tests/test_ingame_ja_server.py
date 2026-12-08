@@ -207,7 +207,7 @@ class JapaneseServerTests(unittest.TestCase):
         self.assertTrue(said[0].startswith("xifedit:refused|hosting|This world"))   # the code stays readable
         self.assertEqual(self.answer(self.run_cmd("gil 1", guest=True)),
                          "refused|visitor|Visitors from another world cannot use the character editor here.")
-        self.assertTrue(self.answer(self.run_cmd("hello", coop=None)).startswith("refused|notxifo|The character editor"))
+        self.assertTrue(self.answer(self.run_cmd("hello", coop="return { world = 'w' }")).startswith("refused|notxifo|The character editor"))
 
     # ---- the transport
     def test_long_japanese_is_split_cleanly(self):

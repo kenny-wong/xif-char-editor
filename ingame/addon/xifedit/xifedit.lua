@@ -11,7 +11,7 @@ hosting co-op, it answers nothing but a refusal.
 ]]
 addon.name    = 'xifedit';
 addon.author  = 'NaturalGhast';
-addon.version = '2.10.0';
+addon.version = '2.0.6';
 addon.desc    = 'XI Forever Character Editor in the game: for your own offline world on this PC only.';
 addon.link    = 'https://github.com/NaturalGhast/xif-char-editor';
 
@@ -667,7 +667,7 @@ local function onLine(payload)
                 S.nation.fame[key] = { points = tonumber(pts), level = tonumber(level) };
             end
         end
-    elseif (kind == 'pt' or kind == 'ft' or kind == 'hp' or kind == 'sg' or kind == 'at') and S.qAsk then
+    elseif (kind == 'pt' or kind == 'ft' or kind == 'hp' or kind == 'sg' or kind == 'at' or kind == 'as') and S.qAsk then
         local b = S.qAsk.build;
         b[kind] = b[kind] or {};
         for part in rest:gmatch('[^,]+') do
@@ -2605,8 +2605,8 @@ local function missionsTab()
             'done. Change allegiance above first (it can go in the same Apply).', C.muted);
     end
     wrapped('"Done through" flags the missions before it done and the ones after it not done, as in the desktop app; ' ..
-        "a nation's rank and the titles come with them. Mission key items are not given or taken: give the ones you " ..
-        'want in Key items.', C.muted);
+        "a nation's rank, the titles and the key items the missions hand out come with them (not the ones a done " ..
+        'mission uses up). Missions marked not done keep their key items.', C.muted);
     local steps = S.q[key];
     if steps == nil then txt('Asking the server...', C.muted); return; end
     local mk = 'missions:' .. log;
@@ -2828,6 +2828,21 @@ local SURVIVAL_GUIDES = {
     { 2, 29, "Dragons Aery", "BASE" }, { 2, 30, "Valley of Sorrows", "BASE" }, { 2, 31, "Ifrit's Cauldron", "BASE" },
     { 3, 0, "Zeruhn Mines", "BASE" }, { 3, 1, "Eastern Adoulin", "SOA" },
 }
+-- Assault missions by id (xi.assault.mission), ten an area, then Nyzul Isle; { first id, area }
+local ASSAULTS = {
+    'Leujaoam Cleansing', 'Orichalcum Survey', 'Escort Professor Chanoix', 'Shanarha Grass Conservation', 'Counting Sheep',
+    'Supplies Recovery', 'Azure Experiments', 'Imperial Code', 'Red Versus Blue', 'Bloody Rondo',
+    'Imperial Agent Rescue', 'Preemptive Strike', 'Sagelord Elimination', 'Breaking Morale', 'The Double Agent',
+    'Imperial Treasure Retrieval', 'Blitzkrieg', 'Marids in the Mist', 'Azure Ailments', 'The Susanoo Shuffle',
+    'Excavation Duty', 'Lebros Supplies', 'Troll Fugitives', 'Evade and Escape', 'Siegemaster Assassination',
+    'Apkallu Breeding', 'Wamoura Farm Raid', 'Egg Conservation', 'Operation: Black Pearl', 'Better Than One',
+    'Seagull Grounded', 'Requiem', 'Saving Private Ryaaf', 'Shooting Down the Baron', 'Building Bridges',
+    'Stop the Bloodshed', 'Defuse the Threat', 'Operation: Snake Eyes', 'Wake the Puppet', 'The Price is Right',
+    'Golden Salvage', 'Lamia No. 13', 'Extermination', 'Demolition Duty', 'Searat Salvation',
+    'Apkallu Seizure', 'Lost and Found', 'Deserter', 'Desperately Seeking Cephalopods', "Bellerophon's Bliss",
+    'Nyzul Isle Investigation', 'Nyzul Isle Uncharted Area Survey',
+};
+local ASSAULT_AREAS = { { 1, 'Leujaoam' }, { 11, 'Mamool Ja' }, { 21, 'Lebros' }, { 31, 'Periqia' }, { 41, 'Ilrusi' }, { 51, 'Nyzul Isle' } };
 -- Automaton attachments: { item id, name, later (came after the 75 era) }
 local ATTACHMENTS = {
     { 8449, "strobe" }, { 8450, "tension_spring" }, { 8451, "inhibitor" },
@@ -2925,9 +2940,9 @@ local function numberBox(id, key, now, lo, hi, step, width, make)
     imgui.PopItemWidth();
 end
 
--- a list of things to open (warps, attachments): each with Open, and Open all. jaTitle: the game's Japanese name of
--- the list (what Japanese players call these warps)
-local function openList(title, id, entries, verb, action, jaTitle)
+-- a list of things to open (warps, attachments): each with Open, and Open all (allWhich: what "all" sends, 'all' by
+-- default). jaTitle: the game's Japanese name of the list (what Japanese players call these warps)
+local function openList(title, id, entries, verb, action, allWhich, jaTitle)
     local open = S.openLists[id];
     local got = 0;
     for _, e in ipairs(entries) do if e.on then got = got + 1; end end
@@ -2944,7 +2959,7 @@ local function openList(title, id, entries, verb, action, jaTitle)
         atRight(x0, w, buttonW(allL));
         if button(allL .. '##xifedit_all' .. id, op and 'pend' or 'ghost') then
             if op then unqueue(key); else
-                enqueue({ key = key, action = action .. ' all on',
+                enqueue({ key = key, action = action .. ' ' .. (allWhich or 'all') .. ' on',
                           title = verb .. ' all ' .. G(title:lower(), jaTitle) });
             end
         end
@@ -2955,7 +2970,7 @@ local function openList(title, id, entries, verb, action, jaTitle)
         local op = queued(key);
         local ex, ew = cursorX(), avail();
         txt('   ' .. e.name, e.on and C.text or C.muted);
-        if e.on then same(); tag(verb:lower() == 'unlock' and 'unlocked' or 'open', 'sub'); end
+        if e.on then same(); tag(({ unlock = 'unlocked', clear = 'cleared' })[verb:lower()] or 'open', 'sub'); end
         if op then same(); tag('pending', 'pend'); end
         if not e.on then
             atRight(ex, ew, buttonW(verb));
@@ -3076,13 +3091,13 @@ local function unlocksTab()
         end
     end
     openList('Outposts (' .. (({ [0] = "San d'Oria", 'Bastok', 'Windurst' })[nation] or '?') .. ')', 'outpost', outs, 'Open',
-        'outpost', 'アウトポストワープ (' .. (J.NATION_NAMES_JA[nation] or '?') .. ')');
+        'outpost', nil, 'アウトポストワープ (' .. (J.NATION_NAMES_JA[nation] or '?') .. ')');
     if eraOn('TOAU') then
         local runic = {};
         for n, name in ipairs(RUNIC_PORTALS) do
             runic[#runic + 1] = { key = tostring(n), name = J.placeName(name), on = bit.band(ft.runic or 0, bit.lshift(1, n)) ~= 0 };
         end
-        openList('Runic portals', 'runic', runic, 'Open', 'runic', '移送の幻灯');
+        openList('Runic portals (staging points)', 'runic', runic, 'Open', 'runic', nil, '移送の幻灯');
     end
     local hps = {};
     for _, hp in ipairs(HOME_POINTS) do
@@ -3090,7 +3105,7 @@ local function unlocksTab()
             hps[#hps + 1] = { key = tostring(hp[1]), name = J.homePointName(hp[2]), on = (u.hp or {})[tostring(hp[1])] == true };
         end
     end
-    openList('Home Points', 'homepoint', hps, 'Open', 'homepoint', 'ホームポイント');
+    openList('Home Points', 'homepoint', hps, 'Open', 'homepoint', nil, 'ホームポイント');
     local sgs = {};
     for _, g in ipairs(SURVIVAL_GUIDES) do
         if eraOn(g[4]) then
@@ -3098,7 +3113,7 @@ local function unlocksTab()
             sgs[#sgs + 1] = { key = k, name = J.zoneName(g[3]), on = (u.sg or {})[k] == true };
         end
     end
-    openList('Survival Guides', 'guide', sgs, 'Open', 'guide', 'サバイバルガイド');
+    openList('Survival Guides', 'guide', sgs, 'Open', 'guide', nil, 'サバイバルガイド');
 
     if eraOn('TOAU') then
         imgui.Spacing();
@@ -3113,7 +3128,19 @@ local function unlocksTab()
                 ats[#ats + 1] = { key = tostring(a[1]), name = name, on = (u.at or {})[tostring(a[1])] == true };
             end
         end
-        openList('Attachments', 'attachment', ats, 'Unlock', 'attachment', 'アタッチメント');
+        openList('Attachments', 'attachment', ats, 'Unlock', 'attachment', nil, 'アタッチメント');
+
+        imgui.Spacing();
+        subheading('Assaults cleared');
+        wrapped('Your rank is the Wildcat Badge you hold (Key items). A Second Lieutenant or higher with every assault ' ..
+            'through Nyzul Isle Investigation cleared holds 4 assault tags.', C.muted);
+        for _, area in ipairs(ASSAULT_AREAS) do
+            local list = {};
+            for id = area[1], area[1] == 51 and #ASSAULTS or area[1] + 9 do
+                list[#list + 1] = { key = tostring(id), name = ASSAULTS[id], on = (u.as or {})[tostring(id)] == true };
+            end
+            openList(area[2], 'assault' .. area[1], list, 'Clear', 'assault', 'area' .. area[1]);
+        end
     end
 end
 
@@ -3125,7 +3152,7 @@ local DESKTOP_ONLY = {
     { 'Single merit upgrades', 'Set unspent merit points under Points & unlocks, then spend them at a moogle.' },
     { 'The delivery box, one row at a time, mailing gil, and repairing its numbering',
       'Collect all and mailing items work here (Bags, and Items & Gil).' },
-    { 'Closing warps and locking automaton attachments', 'They open here, but only the desktop app takes them back.' },
+    { 'Closing warps, locking automaton attachments and un-clearing assaults', 'They open here, but only the desktop app takes them back.' },
     { 'Taking back a quest that unlocked a job or support jobs', 'That would lock the job again.' },
     { 'Sending the character to its home point', 'For a character stuck where it can\'t move. Here, warp home the usual way.' },
     { 'Backups', 'The desktop app keeps one before every save, and puts them back. This window makes none: back up ' ..

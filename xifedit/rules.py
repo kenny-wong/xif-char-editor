@@ -170,6 +170,13 @@ SPECIALIZED_CRAFTS = range(49, 57)        # the crafts that share specialization
 # ----- 1.1: weapon skills, warps, attachments, points, missions, merits -----
 WS_BLOB = 16                              # chars.weaponskills: xi::bitset<128>, bit = wsUnlock id
 TELEPOINT_BLOB = 56                       # char_unlocks.homepoints / survivals: uint32 access[4] + int32 menu[10]
+ASSAULT_BLOB = 130                        # chars.assault: uint16 current order + bool complete[128] (mmo.h assaultlog_t)
+# Assault missions by id (enum/assault.lua: ten an area, then Nyzul Isle) and the names the game shows that a plain
+# title case of the enum gets wrong
+ASSAULT_AREAS = ((1, "Leujaoam"), (11, "Mamool Ja"), (21, "Lebros"), (31, "Periqia"), (41, "Ilrusi"), (51, "Nyzul Isle"))
+ASSAULT_NAMES = {"OPERATION_BLACK_PEARL": "Operation: Black Pearl", "OPERATION_SNAKE_EYES": "Operation: Snake Eyes",
+                 "LAMIA_NO_13": "Lamia No. 13", "BELLEROPHONS_BLISS": "Bellerophon's Bliss", "THE_PRICE_IS_RIGHT": "The Price is Right",
+                 "BETTER_THAN_ONE": "Better Than One"}
 ATTACH_BLOB = 36                          # char_pet.unlocked_attachments: heads, frames, 2 unused, uint32 bits[8]
 MISSION_LOGS_TOTAL, MISSION_LOG_SIZE = 15, 70   # chars.missions: per log uint16 current, upper, lower, bool done[64]
 MISSION_NONE = 0xFFFF
@@ -423,6 +430,7 @@ class Rules:
         self.survival_guides = [(s, b, n) for s, b, n, _era, _zone in sgs]
         self.survival_guide_zones = {(s, b): zone for s, b, _n, _era, zone in sgs}
         self.attachments = {i: n for i, (n, later) in G.attachments(kit).items() if not later or self.eras.get("SOA")}
+        self.assaults = G.assaults(scripts, ASSAULT_NAMES, ASSAULT_AREAS) if self.eras.get("TOAU") else []
         self.missions = {log: rows for log, rows in G.missions(scripts).items() if self.eras.get(G.MISSION_LOGS[log][2], False)}
         self.mission_logs = {log: G.MISSION_LOGS[log][1] for log in self.missions}
         cats = G.merits(self._module_files(server_dir, "merits.yaml"))

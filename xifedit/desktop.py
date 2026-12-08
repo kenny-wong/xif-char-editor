@@ -15,7 +15,7 @@ import traceback
 
 from . import __author__, __version__, appsettings
 from .appsettings import APP_DIR
-from .db import EditorError
+from .db import EditorError, load_config
 from .server import make_server
 from .service import Service
 from .update import Updater
@@ -25,10 +25,39 @@ WEBVIEW2_URL = "https://developer.microsoft.com/microsoft-edge/webview2/"
 
 
 # ----------------------------------------------------------------- the world folder
+def kit_problem(path):
+    """Why this is not an XI Forever Offline folder ("" = it is one): the launcher's config.json and backup code are
+    in it, and the server's scripts are where config.json's server_dir says (the launcher's setup lets a player put the
+    server in any folder, tekdelorean 2026-12-06), or in its own server folder when config.json names none."""
+    if not path or not os.path.isdir(path):
+        return "that folder isn't there"
+    if not os.path.isfile(os.path.join(path, "config.json")):
+        return "there is no config.json in it"
+    if not os.path.isfile(os.path.join(path, "launcher_passport.py")):
+        return "there is no launcher_passport.py in it (a launcher older than this editor?)"
+    try:
+        server = load_config(path).get("server_dir") or os.path.join(path, "server")
+    except EditorError as e:
+        return str(e)
+    if not os.path.isdir(os.path.join(server, "scripts")):
+        return f"its config.json puts the game server in {server}, and there is no scripts folder there"
+    return ""
+
+
 def is_kit(path):
-    """An XI Forever Offline folder: its launcher's config.json, backup code and server scripts are there."""
-    return bool(path) and all(os.path.exists(os.path.join(path, p))
-                              for p in ("config.json", "launcher_passport.py", os.path.join("server", "scripts")))
+    return not kit_problem(path)
+
+
+def kit_in(path):
+    """The world folder the player picked: that folder, or the one inside it (an unzipped "XI Forever Offline" folder
+    sits inside a folder of the same name). None if neither is one."""
+    if is_kit(path):
+        return path
+    try:
+        inner = [os.path.join(path, d) for d in os.listdir(path) if os.path.isdir(os.path.join(path, d))]
+    except OSError:
+        return None
+    return next((d for d in inner if is_kit(d)), None)
 
 
 def remember_kit(path):
@@ -95,9 +124,11 @@ class App:
         picked = self.window.create_file_dialog(webview.FOLDER_DIALOG)
         if not picked:
             return ""
-        path = picked[0] if isinstance(picked, (list, tuple)) else picked
-        if not is_kit(path):
-            return f"{path} is not an XI Forever Offline folder (no config.json, launcher or server folder in it)."
+        picked = picked[0] if isinstance(picked, (list, tuple)) else picked
+        path = kit_in(picked)
+        if not path:
+            print(f"Chose {picked}: {kit_problem(picked)}", flush=True)
+            return f"{picked} is not an XI Forever Offline folder: {kit_problem(picked)}."
         err = self.open(path)
         if err:
             return err
@@ -135,7 +166,8 @@ class App:
         import webview
         title = f"{APP_NAME} {__version__} — by {__author__}"
         error = self.open(self.kit) if self.kit else (
-            f"{self.given} is not an XI Forever Offline folder." if self.given else "I couldn't find it by myself.")
+            f"{self.given} is not an XI Forever Offline folder: {kit_problem(self.given)}." if self.given
+            else "I couldn't find it by myself.")
         if error is None:
             self.window = webview.create_window(title, self.url, width=1400, height=900, min_size=(900, 600),
                                                 background_color="#12151c", js_api=PageApi(self))

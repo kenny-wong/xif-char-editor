@@ -548,6 +548,7 @@ class Service:
                                     for s_, b, _n in rules.survival_guides],
                 "attachments": sorted(({"id": i, "name": rules.attachment_name(i)} for i in rules.attachments),
                                       key=lambda a: a["id"]),
+                "assaults": [{"id": i, "name": n, "area": a} for i, n, a in rules.assaults],
                 "points": [{"column": col, "name": R.point_name(col), "group": R.point_group(group)}
                            for col, _label, era, group in R.POINTS if rules.eras.get(era, False)],
                 "points_max": R.POINTS_MAX,
@@ -673,6 +674,7 @@ class Service:
                 "home_points": [i for i, _n in self.rules.home_points if c.tele_has(c.homepoints, i % 32, i // 32)],
                 "survival_guides": [f"{s_}:{b}" for s_, b, _n in self.rules.survival_guides if c.tele_has(c.survivals, b, s_)],
                 "attachments": [i for i in self.rules.attachments if c.attach_has(i)],
+                "assaults": [i for i, _n, _a in self.rules.assaults if c.assault_done(i)],
                 "points": {col: c.points[col] for col, _l, era, _g in R.POINTS if self.rules.eras.get(era, False)},
                 "home": {"zone": c.home[0], "at_home": c.pos[0] == c.home[0], "zone_now": c.pos[0]},
                 "ranks": c.ranks, "rank_points": c.rank_points,

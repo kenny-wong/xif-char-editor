@@ -106,6 +106,18 @@ def survival_guides(scripts, zone_ids):
     return sorted(set(out))
 
 
+# ----------------------------------------------------------------- assaults
+def assaults(scripts, names=None, areas=()):
+    """[(mission id, name, area)] from enum/assault.lua (xi.assault.mission). The id is its flag in chars.assault."""
+    from .rules import pretty
+    out = []
+    for key, mid in enum_block(_read(os.path.join(scripts, "enum", "assault.lua")), "xi.assault.mission").items():
+        if 0 < mid < 128:
+            area = next((n for first, n in reversed(areas) if mid >= first), "")
+            out.append((mid, (names or {}).get(key) or pretty(key), area))
+    return sorted(out)
+
+
 # ----------------------------------------------------------------- automaton attachments
 def attachments(kit):
     """{item id: (name, came after the era)} from the launcher's own table (launcher_puppet.ATTACH). The bit an
@@ -127,10 +139,43 @@ MISSION_LOGS = {0: ("sandoria", "San d'Oria", "BASE"), 1: ("bastok", "Bastok", "
 MISSION_FOLDERS = {"sandoria": 0, "bastok": 1, "windurst": 2, "rotz": 3, "toau": 4}
 
 
+_KI_NAME = re.compile(r"xi\.(?:keyItem|ki)\.([A-Za-z0-9_]+)")
+
+
+def _braced(text, start):
+    """The {...} block that starts at text[start] (Lua's %b{})."""
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+    return text[start:]
+
+
+def mission_key_items(src):
+    """(given, taken): the key item names a mission script hands out and takes back, read the way the world's own
+    !skipmissions reads them (scripts/commands/skipmissions.lua, keyItemsIn)."""
+    given, taken = [], []
+    for m in re.finditer(r"giveKeyItem\(\s*[A-Za-z0-9_]+\s*,\s*(?=\{)", src):
+        given += _KI_NAME.findall(_braced(src, m.end()))
+    given += re.findall(r"giveKeyItem\(\s*[A-Za-z0-9_]+\s*,\s*xi\.(?:keyItem|ki)\.([A-Za-z0-9_]+)", src)
+    for chunk in re.findall(r"addKeyItem\(([^)]*)\)", src):
+        given += _KI_NAME.findall(chunk)
+    for chunk in re.findall(r"keyItem\s*=\s*([^\n]*)", src):
+        given += _KI_NAME.findall(chunk)
+    for chunk in re.findall(r"delKeyItem\(([^)]*)\)", src):
+        taken += _KI_NAME.findall(chunk)
+    return list(dict.fromkeys(given)), list(dict.fromkeys(taken))
+
+
 def missions(scripts):
-    """{log: [{"id", "name", "number" (as the log shows it), "rank", "title", "key_items"}]} in the order they are
-    played, from scripts/missions/<area>/*.lua (Mission:new and its reward block). Chains of Promathia keeps its
-    progress in sub-steps of a mission instead of a finished flag per mission, so it is left out."""
+    """{log: [{"id", "name", "number" (as the log shows it), "rank", "title", "gives", "takes"}]} in the order they
+    are played, from scripts/missions/<area>/*.lua (Mission:new and its reward block; gives / takes: the key items the
+    script hands out and takes back). Chains of Promathia keeps its progress in sub-steps of a mission instead of a
+    finished flag per mission, so it is left out."""
     ids = {}
     text = _read(os.path.join(scripts, "globals", "missions.lua"))
     for log, (area, _name, _era) in MISSION_LOGS.items():
@@ -151,8 +196,7 @@ def missions(scripts):
             body = reward.group(1) if reward else ""
             rank = re.search(r"\brank\s*=\s*(\d+)", body) or re.search(r"player:setRank\((\d+)\)", src)
             title = re.search(r"\btitle\s*=\s*xi\.title\.([A-Z0-9_]+)", body)
-            kis = re.findall(r"xi\.keyItem\.([A-Z0-9_]+)", re.search(r"keyItem\s*=\s*(\{[^}]*\}|xi\.keyItem\.[A-Z0-9_]+)", body).group(1)) \
-                if re.search(r"keyItem\s*=", body) else []
+            gives, takes = mission_key_items(src)
             number = re.match(r"(\d+(?:_\d+)*)_", name)
             num = number.group(1).replace("_", "-") if number else ""
             if log >= 3:
@@ -160,7 +204,7 @@ def missions(scripts):
             pretty = re.sub(r"^\d+(_\d+)*_", "", name[:-4]).replace("_", " ")
             out[log].append({"id": ids[area][m.group(2)], "enum": m.group(2), "name": pretty, "number": num,
                              "rank": int(rank.group(1)) if rank else None, "title": title.group(1) if title else None,
-                             "key_items": kis})
+                             "gives": gives, "takes": takes})
     for log in out:
         out[log].sort(key=lambda x: (x["id"]))
     return out

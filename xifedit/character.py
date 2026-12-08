@@ -394,9 +394,10 @@ class Character:
 
         # 1.1: weapon skills, mission logs, where the character is, warps, attachments, points, rank, merits
         cur.execute("SELECT weaponskills, missions, pos_zone, pos_prevzone, pos_rot, pos_x, pos_y, pos_z, moghouse, "
-                    "boundary, home_zone, home_rot, home_x, home_y, home_z FROM chars WHERE charid = ?", (c.charid,))
+                    "boundary, home_zone, home_rot, home_x, home_y, home_z, assault FROM chars WHERE charid = ?", (c.charid,))
         row = cur.fetchone()
         c.weaponskills = bytearray(bytes(row[0] or b"").ljust(R.WS_BLOB, b"\0")[:R.WS_BLOB])
+        c.assault = bytearray(bytes(row[15] or b"").ljust(R.ASSAULT_BLOB, b"\0")[:R.ASSAULT_BLOB])
         size = R.MISSION_LOGS_TOTAL * R.MISSION_LOG_SIZE
         if row[1]:
             c.missions = bytearray(bytes(row[1]).ljust(size, b"\0")[:size])
@@ -487,6 +488,10 @@ class Character:
     def set_ws(self, ws, on):
         bit = 1 << (ws % 8)
         self.weaponskills[ws // 8] = (self.weaponskills[ws // 8] | bit) if on else (self.weaponskills[ws // 8] & ~bit)
+
+    def assault_done(self, mid):
+        """hasCompletedAssault(id): complete[id], one bool byte after the uint16 current order."""
+        return bool(self.assault[2 + mid])
 
     @staticmethod
     def tele_has(blob, bit, group):
@@ -1132,6 +1137,22 @@ class Editor:
             what = f"all {len(changed)}" if every else ", ".join(self.rules.attachment_name(i) for i in changed)
             self.change(f"Automaton attachment{'s' if len(changed) > 1 else ''} {'unlocked' if on else 'locked'}: {what}.")
 
+    # ------------------------------------------------------------- assaults
+    def set_assault(self, mission, on):
+        """Flags an assault cleared (or not), as completeAssault does. The order in hand (current) is left as it is."""
+        if not self.rules.eras.get("TOAU"):
+            raise EditError("Assaults came with Treasures of Aht Urhgan, which is off in this world.")
+        names = {i: n for i, n, _a in self.rules.assaults}
+        ids = list(names) if mission == "all" else [int(mission)]
+        if any(i not in names for i in ids):
+            raise EditError(f"There is no assault {mission}.")
+        changed = [i for i in ids if self.c.assault_done(i) != bool(on)]
+        for i in changed:
+            self.c.assault[2 + i] = 1 if on else 0
+        if changed:
+            what = f"all {len(changed)}" if mission == "all" and len(changed) > 3 else ", ".join(names[i] for i in changed)
+            self.change(f"Assault{'s' if len(changed) > 1 else ''} {'cleared' if on else 'not cleared'}: {what}.")
+
     # ------------------------------------------------------------- points
     def set_points(self, column, amount):
         info = {p[0]: p for p in R.POINTS if self.rules.eras.get(p[2], False)}
@@ -1234,9 +1255,19 @@ class Editor:
                 if c.rank_points:
                     c.rank_points = 0
                     self.auto("Rank points reset to 0.")
-        if any(m["key_items"] for m in changed):
-            self.warn("Mission key items are not given or taken: most are used up later in the story. Give the ones "
-                      "you want in Key Items.")
+        # key items, as the world's own !skipmissions hands them out: what the missions marked done now give, less
+        # what a done mission takes back (ToA's mercenary badge stays; its Supplies Package is used up at once)
+        now_done = [m for m in changed if c.mission_done(log, m["id"])]
+        taken = {n for m in steps[:done] for n in m["takes"]}
+        badge = any(c.has_key_item(ki) for n, ki in self.rules.key_items.items() if n.endswith("_WILDCAT_BADGE"))
+        for m in now_done:
+            for name in m["gives"]:
+                if name in taken or (badge and name.endswith("_WILDCAT_BADGE")):
+                    continue                 # a later badge already stands for the mercenary rank
+                self._ki(name, True, f" ({m['name']})")
+        if any(m["gives"] for m in changed if m not in now_done):
+            self.warn("Key items from the missions marked not done are not taken back: take the ones you don't want "
+                      "in Key Items.")
 
     # ------------------------------------------------------------- merits
     def _merit(self, mid):
@@ -1961,6 +1992,7 @@ class Editor:
         "home_point": lambda e, a: e.set_home_point(a["point"], bool(a["on"])),
         "survival_guide": lambda e, a: e.set_survival_guide(a["guide"], bool(a["on"])),
         "attachment": lambda e, a: e.set_attachment(a["item"], bool(a["on"])),
+        "assault": lambda e, a: e.set_assault(a["mission"], bool(a["on"])),
         "set_points": lambda e, a: e.set_points(a["column"], a["amount"]),
         "send_home": lambda e, a: e.send_home(),
         "set_nation": lambda e, a: e.set_nation(a["nation"]),
@@ -2181,6 +2213,8 @@ def write(conn, before, after):
         cur.execute("UPDATE chars SET weaponskills = ?, missions = ?, nation = ?, pos_zone = ?, pos_prevzone = ?, pos_rot = ?, "
                     "pos_x = ?, pos_y = ?, pos_z = ?, moghouse = ?, boundary = ? WHERE charid = ?",
                     (bytes(a.weaponskills), bytes(a.missions), a.nation, *a.pos, cid))
+    if a.assault != b.assault:
+        cur.execute("UPDATE chars SET assault = ? WHERE charid = ?", (bytes(a.assault), cid))
     if (a.homepoints, a.survivals) != (b.homepoints, b.survivals):
         if not b.has_unlocks and a.unlocks == b.unlocks:
             cur.execute("INSERT INTO char_unlocks (charid) VALUES (?)", (cid,))
