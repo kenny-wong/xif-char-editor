@@ -116,7 +116,8 @@ CONTAINERS_JA = {0: "かばん", 1: "モグ金庫", 2: "収納家具", 4: "モ�
 # as the game's quest menu names its lists (サンドリア　オファーリスト...): Crystal War is 過去世界
 QUEST_LOGS_JA = ("サンドリア", "バストゥーク", "ウィンダス", "ジュノ", "その他", "辺境", "アトルガン", "過去世界", "アビセア",
                  "アドゥリン", "ワークス")
-MISSION_LOGS_JA = {0: "サンドリア", 1: "バストゥーク", 2: "ウィンダス", 3: "ジラートの幻影", 4: "アトルガンの秘宝"}
+MISSION_LOGS_JA = {0: "サンドリア", 1: "バストゥーク", 2: "ウィンダス", 3: "ジラートの幻影", 4: "アトルガンの秘宝",
+                   6: "プロマシアの呪縛"}
 SKILLS_JA = {"hand_to_hand": "格闘", "dagger": "短剣", "sword": "片手剣", "great_sword": "両手剣", "axe": "片手斧",
              "great_axe": "両手斧", "scythe": "両手鎌", "polearm": "両手槍", "katana": "片手刀",
              "great_katana": "両手刀", "club": "片手棍", "staff": "両手棍", "archery": "弓術", "marksmanship": "射撃",
@@ -124,7 +125,8 @@ SKILLS_JA = {"hand_to_hand": "格闘", "dagger": "短剣", "sword": "片手剣",
              "divine_magic": "神聖魔法", "healing_magic": "回復魔法", "enhancing_magic": "強化魔法",
              "enfeebling_magic": "弱体魔法", "elemental_magic": "精霊魔法", "dark_magic": "暗黒魔法",
              "summoning_magic": "召喚魔法", "ninjutsu": "忍術", "singing": "歌唱", "string_instrument": "弦楽器",
-             "wind_instrument": "管楽器", "blue_magic": "青魔法", "geomancy": "風水魔法", "handbell": "風水鈴"}
+             "wind_instrument": "管楽器", "blue_magic": "青魔法", "geomancy": "風水魔法", "handbell": "風水鈴",
+             "automaton_melee": "白兵戦", "automaton_ranged": "射撃戦", "automaton_magic": "魔法戦"}
 CRAFTS_JA = {48: "釣り", 49: "木工", 50: "鍛冶", 51: "彫金", 52: "裁縫", 53: "革細工", 54: "骨細工", 55: "錬金術",
              56: "調理"}
 # guild ranks 素人 (Amateur) .. 師範 (Veteran), as far as the editor sets them (later ranks stay in English)

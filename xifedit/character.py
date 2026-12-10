@@ -526,6 +526,8 @@ class Character:
         self.missions[at:at + 6] = mission.to_bytes(2, "little") + bytes(4)     # the status steps go back to 0
 
     def mission_done(self, log, mission):
+        if log == R.COP_LOG:                # no flags: below the current mission is done, as the server counts it
+            return 0 <= mission < self.mission_current(log)
         return 0 <= mission < 64 and bool(self.missions[log * R.MISSION_LOG_SIZE + 6 + mission])
 
     def set_mission_done(self, log, mission, on):
@@ -1227,14 +1229,18 @@ class Editor:
         for i, m in enumerate(steps):
             want = i < done
             if c.mission_done(log, m["id"]) != want:
-                c.set_mission_done(log, m["id"], want)
+                if log != R.COP_LOG:        # CoP's follow its current mission, set below
+                    c.set_mission_done(log, m["id"], want)
                 c.clear_var_prefixes.add(f"Mission[{log}][{m['id']}]")
                 changed.append(m)
         if log <= 2:                       # the nation's sub-missions (2-3 journeys) follow their main mission
             for m in self.rules.missions[log]:
                 if m not in steps and c.mission_done(log, m["id"]):
                     c.set_mission_done(log, m["id"], False)
-        nxt = R.MISSION_NONE if log <= 2 or done >= len(steps) else steps[done]["id"]
+        if log == R.COP_LOG:                # 0: not begun (Ancient Flames Beckon starts at Lower Delkfutt's Tower)
+            nxt = 0 if done == 0 else self.rules.cop_end if done >= len(steps) else steps[done]["id"]
+        else:
+            nxt = R.MISSION_NONE if log <= 2 or done >= len(steps) else steps[done]["id"]
         if not changed and c.mission_current(log) == nxt:
             return
         last = f"{steps[done - 1]['number']} {self.rules.mission_name(log, steps[done - 1])}" if done else "none"
@@ -1265,6 +1271,16 @@ class Editor:
                 if name in taken or (badge and name.endswith("_WILDCAT_BADGE")):
                     continue                 # a later badge already stands for the mercenary rank
                 self._ki(name, True, f" ({m['name']})")
+        # and what they used up goes, as finishing them takes it (else ToA's Supplies Package past Immortal Sentries
+        # keeps every staging point's portal shut, with no one left to hand it to)
+        last = {}
+        for m in steps[:done]:
+            last.update({n: m for n in m["gives"]})
+            last.update({n: m for n in m["takes"]})
+        for m in now_done:
+            for name in m["takes"]:
+                if last.get(name) is m:
+                    self._ki(name, False, f" ({m['name']} uses it up)")
         if any(m["gives"] for m in changed if m not in now_done):
             self.warn("Key items from the missions marked not done are not taken back: take the ones you don't want "
                       "in Key Items.")

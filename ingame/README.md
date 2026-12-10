@@ -1,6 +1,6 @@
 # XI Forever Character Editor, in the game
 
-The character editor as a window inside the game, for **XI: Forever Offline only, on your own world on this PC**. Version 2.0.6 has the desktop app's editing, tab for tab, as far as the server can change it while you play ([what it can't do](#what-only-the-desktop-app-does)). It comes with the desktop app, whose **In-game add-on** tab installs it with one button: see [Install](#install).
+The character editor as a window inside the game, for **XI: Forever Offline only, on your own world on this PC**. Version 2.0.8 has the desktop app's editing, tab for tab, as far as the server can change it while you play ([what it can't do](#what-only-the-desktop-app-does)). It comes with the desktop app, whose **In-game add-on** tab installs it with one button: see [Install](#install).
 
 ![The in-game editor: the Jobs tab, with changes waiting in Pending changes](../docs/ingame/01-jobs-and-pending-changes.png)
 
@@ -100,11 +100,11 @@ The in-game editor has two halves, and both are needed:
 - **the server module** `server/xifedit.lua`, which the world loads when it starts and which makes the changes;
 - **the Ashita add-on** `addon/xifedit/xifedit.lua`, the window you see in the game.
 
-They share the desktop app's version number (2.0.6). Use both halves from the same version: when they differ, the add-on's header says "World has v…: restart the world".
+They share the desktop app's version number (2.0.8). Use both halves from the same version: when they differ, the add-on's header says "World has v…: restart the world".
 
 ### With the desktop app (one button)
 
-1. Download the [XI Forever Character Editor](../README.md#download) 2.0.6 or later and start it.
+1. Download the [XI Forever Character Editor](../README.md#download) 2.0.8 or later and start it.
 2. Open its **In-game add-on** tab. It shows what's installed and the version the app carries.
 3. Press **Install the add-on** (or **Update to v…**). Leave **Load it with the game** ticked to have the add-on start with the game.
 4. Restart the world so it loads the server half: **STOP** in the launcher, then **PLAY**.

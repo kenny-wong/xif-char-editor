@@ -78,6 +78,8 @@ button.bypass { margin-top: 4px; border-color: var(--warn); color: #ffd9a0; back
 .qhelp { margin: 8px 0 0; }
 .grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; margin: 6px 0; }
 .actions { display: flex; justify-content: space-between; margin-top: 12px; }
+/* a long queue scrolls under Clear / Apply, which stay in view at the bottom of the list */
+#pending .actions { position: sticky; bottom: -14px; z-index: 1; margin: 12px -14px 0; padding: 10px 14px; background: var(--panel); border-top: 1px solid var(--line); }
 .preview { font-size: 13px; }
 .preview div { padding: 3px 0 3px 10px; border-left: 3px solid var(--line); margin: 3px 0; }
 .preview .change { border-color: var(--accent2); }

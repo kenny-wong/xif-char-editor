@@ -16,6 +16,7 @@ folder (config.json "ffxi_client_dir"). The client holds every name in English a
 File ids are FTABLE / VTABLE indices (see dat_path). They are the ones Windower's ResourceExtractor uses.
 """
 import os
+import re
 import struct
 import threading
 
@@ -38,7 +39,10 @@ TERM_FILES = ((55652, 55532), (55653, 55533), (55465, 55535), (55654, 55534))
 QUEST_FILES = {0: (55706, 55586), 1: (55707, 55587), 2: (55708, 55588), 3: (55709, 55589), 4: (55710, 55590),
                5: (55711, 55591), 6: (55712, 55592), 7: (55722, 55602)}
 # the mission log's names (entry = mission id), by the editor's mission log (gamedata.MISSION_LOGS)
-MISSION_FILES = {0: (55715, 55595), 1: (55716, 55596), 2: (55717, 55597), 3: (55718, 55598), 4: (55721, 55601)}
+MISSION_FILES = {0: (55715, 55595), 1: (55716, 55596), 2: (55717, 55597), 3: (55718, 55598), 4: (55721, 55601),
+                 6: (55719, 55599)}
+# Chains of Promathia's list marks a chapter's missions with "__" and writes the first one as 第1章＜...＞
+_MISSION_MARKS = re.compile(r"_*(?:第\d+章＜)?(.+?)＞?")
 # Japanese item files: general, usable, weapons, armour, automaton, gil, armour 2, general 2, general 3
 ITEM_FILES_JA = (4, 5, 6, 7, 8, 9, 0xD8FC, 0xD8FF, 0xD903)
 ITEM_RECORD = 0x1400
@@ -183,6 +187,9 @@ class ClientNames:
                     info[key] = texts[1]
         return names
 
+    def _missions(self, file_id):
+        return {i: _MISSION_MARKS.fullmatch(n).group(1) for i, n in self._table(file_id, "missions").items()}
+
     def _load(self):
         out, info = {}, {"key_items": {}, "quests": {}}
         for kind, (_en, ja) in DMSG.items():
@@ -191,7 +198,7 @@ class ClientNames:
         for log, (_en, ja) in QUEST_FILES.items():
             info["quests"][log] = {}
             out["quests"][log] = self._table(ja, "quests", info["quests"][log])
-        out["missions"] = {log: self._table(ja, "missions") for log, (_en, ja) in MISSION_FILES.items()}
+        out["missions"] = {log: self._missions(ja) for log, (_en, ja) in MISSION_FILES.items()}
         out["info"] = info
         terms = {}
         for en_id, ja_id in TERM_FILES:
@@ -240,6 +247,7 @@ class ClientNames:
             file_id = QUEST_FILES.get(sub, (None,))[0]
         elif kind == "missions":
             file_id = MISSION_FILES.get(sub, (None,))[0]
+            return self._missions(file_id) if file_id is not None and self.available() else {}
         else:
             file_id = DMSG.get(kind, (None,))[0]
         return self._table(file_id, kind) if file_id is not None and self.available() else {}

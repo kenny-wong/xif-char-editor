@@ -1552,7 +1552,7 @@ const TABS = {
         ${F.toau ? `<div class="card"><h3>Runic portals (staging points)</h3>
           <div class="row"><button data-rpall="1">All</button><button data-rpall="0">None</button></div>
           <div class="grid3">${F.runic_portals.map((o) => `<label><input type="checkbox" data-rp="${o.id}" ${rpOn(o.id) ? "checked" : ""}> ${esc(o.name)}</label>`).join("")}</div>
-          <p class="muted small">The staging points the Runic Portal in Aht Urhgan Whitegate can take you to. A trip still needs what the game asks: assault orders, a Runic Portal Use Permit, or 200 Imperial Standing (free with the Captain badge).</p></div>` : ""}
+          <p class="muted small">The staging points the Runic Portal in Aht Urhgan Whitegate can take you to. A trip still needs what the game asks: assault orders, a Runic Portal Use Permit, or 200 Imperial Standing (free with the Captain badge). The portals back stay shut before the mission Immortal Sentries and while you hold its Supplies Package: hand it to the Immortal by the portal (there is none at Nyzul Isle).</p></div>` : ""}
         ${F.toau && c.assaults.length ? checklist("assault", "mission", c.assaults, s.assaults, "Assaults cleared",
           "Flags each assault as cleared, as finishing it does. A Second Lieutenant or higher who has cleared every assault up to Nyzul Isle Investigation can hold 4 assault tags. Mercenary rank is the Wildcat Badge you hold (Key Items tab); assault points are on the Items &amp; Points tab.", "as") : ""}
         ${checklist("home_point", "point", c.home_points, s.home_points, "Home Point warps",
@@ -1663,7 +1663,7 @@ const TABS = {
           <td class="nowrap">${k.cap ? `${k.cap} <span class="muted small">${esc(k.cap_job)}</span>` : `<span class="muted small">no job has it</span>`}</td>
           <td class="nowrap"><input type="number" min="0" value="${q ? q.level : k.level}" data-skill="${k.key}" style="width:70px">
             <button data-skillmax="${k.key}" ${k.cap && k.cap !== k.level ? "" : "disabled"}>Cap</button></td>
-          <td class="muted small">${esc(Object.entries(jobs).map(([j, r]) => `${jobShort(j)} ${r}`).join(" · "))}</td></tr>`;
+          <td class="muted small">${esc(Object.entries(jobs).map(([j, r]) => `${jobShort(j)} ${r}`).join(" · "))}${k.key.startsWith("automaton_") ? " (best frame and head)" : ""}</td></tr>`;
       }).join("");
       const craftRows = c.crafts.map((cr) => {
         const now = s.crafts.find((x) => x.id === cr.id), q = pend("set_craft", "craft", cr.id);
@@ -1684,7 +1684,8 @@ const TABS = {
         <div class="card"><h3>Combat and magic skills</h3>
           <table><thead><tr><th>Skill</th><th>Now</th><th>Cap</th><th>Set to</th><th>Ranks</th></tr></thead><tbody>${rows}</tbody></table>
           <p class="muted small">The cap shown is for the current levels. In a fight the server uses the cap of the job you are on,
-            so a skill above it counts from the moment that job reaches it. The automaton's skills follow its frame and are not edited here.</p></div>
+            so a skill above it counts from the moment that job reaches it. The automaton's skills are kept on the Puppetmaster and go up to what
+            the best frame and head allow at its level; the automaton uses as much as the frame and head it wears allow.</p></div>
         <div class="card"><h3>Weapon skills from quests</h3>
           <div class="grid3">${c.weaponskills.map((w) => { const q = queued((r) => r.op === "weaponskill" && r.ws === w.id);
             const on = q ? q.on : s.weaponskills.includes(w.id);
@@ -1739,8 +1740,9 @@ const TABS = {
       }).join("");
       return `<h2>Missions</h2>
         <p class="muted small">Pick how far each story is done: those missions are flagged complete in order and the next one becomes current
-          (a nation's next mission is taken from a gate guard). The rank and the titles they give come with them; their key items and gil don't.
-          Chains of Promathia keeps its progress in steps inside each mission and isn't edited here. Only the character's own nation's missions can be done.</p>
+          (a nation's next mission is taken from a gate guard). The rank, titles and key items they give come with them, less the key items they use up; gil and gear don't.
+          Chains of Promathia has no flags: the game counts every mission before the current one as done, so only the current mission moves.
+          Only the character's own nation's missions can be done.</p>
         ${cards}`;
     },
     bind(p) {

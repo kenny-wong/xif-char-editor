@@ -11,7 +11,7 @@ hosting co-op, it answers nothing but a refusal.
 ]]
 addon.name    = 'xifedit';
 addon.author  = 'NaturalGhast';
-addon.version = '2.0.6';
+addon.version = '2.0.8';
 addon.desc    = 'XI Forever Character Editor in the game: for your own offline world on this PC only.';
 addon.link    = 'https://github.com/NaturalGhast/xif-char-editor';
 
@@ -250,7 +250,8 @@ end
 -- NUL-terminated, Shift JIS; type 1 is a number at entry + offset.
 J.QUEST_FILES_JA = { [0] = 55586, [1] = 55587, [2] = 55588, [3] = 55589, [4] = 55590, [5] = 55591, [6] = 55592,
     [7] = 55602 };                        -- by quest log: San d'Oria .. Crystal War
-J.MISSION_FILES_JA = { [0] = 55595, [1] = 55596, [2] = 55597, [3] = 55598, [4] = 55601 };   -- .. Aht Urhgan
+J.MISSION_FILES_JA = { [0] = 55595, [1] = 55596, [2] = 55597, [3] = 55598, [4] = 55601,       -- .. Aht Urhgan
+    [6] = 55599 };                                             -- Chains of Promathia
 
 function J.u32(s, at)
     local a, b, c, d = s:byte(at + 1, at + 4);
@@ -342,10 +343,14 @@ function J.questJa(log, id)
     return file and J.dmsgNames(file)[id] or nil;
 end
 
--- (the editor's mission logs 0..4 are the game's own log ids: San d'Oria, Bastok, Windurst, Zilart, Aht Urhgan)
+-- (the editor's mission logs are the game's own log ids: San d'Oria, Bastok, Windurst, Zilart, Aht Urhgan, and 6
+-- Chains of Promathia, whose list marks a chapter's missions with "__" and writes its first as 第1章＜...＞)
 function J.missionJa(log, id)
     local file = J.MISSION_FILES_JA[log];
-    return file and J.dmsgNames(file)[id] or nil;
+    local name = file and J.dmsgNames(file)[id] or nil;
+    if name == nil then return nil; end
+    name = name:gsub('^_+', '');
+    return name:match('^第.-章＜(.+)＞$') or name;
 end
 
 -------------------------------------------------------------------------------- this PC only
@@ -2088,7 +2093,7 @@ end
 -------------------------------------------------------------------------------- skills, crafts, weapon skills
 local SKILL_NAMES = { [1] = 'Hand-to-Hand', [2] = 'Dagger', [3] = 'Sword', [4] = 'Great Sword', [5] = 'Axe',
     [6] = 'Great Axe', [7] = 'Scythe', [8] = 'Polearm', [9] = 'Katana', [10] = 'Great Katana', [11] = 'Club',
-    [12] = 'Staff', [25] = 'Archery', [26] = 'Marksmanship', [27] = 'Throwing', [28] = 'Guard', [29] = 'Evasion',
+    [12] = 'Staff', [22] = 'Automaton Melee', [23] = 'Automaton Archery', [24] = 'Automaton Magic', [25] = 'Archery', [26] = 'Marksmanship', [27] = 'Throwing', [28] = 'Guard', [29] = 'Evasion',
     [30] = 'Shield', [31] = 'Parry', [32] = 'Divine Magic', [33] = 'Healing Magic', [34] = 'Enhancing Magic',
     [35] = 'Enfeebling Magic', [36] = 'Elemental Magic', [37] = 'Dark Magic', [38] = 'Summoning Magic',
     [39] = 'Ninjutsu', [40] = 'Singing', [41] = 'String Instrument', [42] = 'Wind Instrument', [43] = 'Blue Magic',
@@ -2099,7 +2104,8 @@ local CRAFT_RANKS = { [0] = 'Amateur', 'Recruit', 'Initiate', 'Novice', 'Apprent
     'Artisan', 'Adept', 'Veteran' };
 -- in the Japanese game's words (i18n.SKILLS_JA, CRAFTS_JA, CRAFT_RANKS_JA)
 J.SKILL_NAMES_JA = { [1] = '格闘', [2] = '短剣', [3] = '片手剣', [4] = '両手剣', [5] = '片手斧', [6] = '両手斧',
-    [7] = '両手鎌', [8] = '両手槍', [9] = '片手刀', [10] = '両手刀', [11] = '片手棍', [12] = '両手棍', [25] = '弓術',
+    [7] = '両手鎌', [8] = '両手槍', [9] = '片手刀', [10] = '両手刀', [11] = '片手棍', [12] = '両手棍',
+    [22] = '白兵戦', [23] = '射撃戦', [24] = '魔法戦', [25] = '弓術',
     [26] = '射撃', [27] = '投てき', [28] = 'ガード', [29] = '回避', [30] = '盾', [31] = '受け流し', [32] = '神聖魔法',
     [33] = '回復魔法', [34] = '強化魔法', [35] = '弱体魔法', [36] = '精霊魔法', [37] = '暗黒魔法', [38] = '召喚魔法',
     [39] = '忍術', [40] = '歌唱', [41] = '弦楽器', [42] = '管楽器', [43] = '青魔法', [44] = '風水魔法', [45] = '風水鈴' };
@@ -2493,12 +2499,12 @@ end
 local NATION_NAMES = { [0] = "San d'Oria", [1] = 'Bastok', [2] = 'Windurst' };
 local FAME_AREAS = { { 'sandoria', "San d'Oria" }, { 'bastok', 'Bastok' }, { 'windurst', 'Windurst' }, { 'norg', 'Norg' } };
 local MISSION_LOGS = { { 0, "San d'Oria" }, { 1, 'Bastok' }, { 2, 'Windurst' }, { 3, 'Rise of the Zilart', 'ROTZ' },
-    { 4, 'Treasures of Aht Urhgan', 'TOAU' } };
+    { 4, 'Treasures of Aht Urhgan', 'TOAU' }, { 6, 'Chains of Promathia', 'COP' } };
 -- in the Japanese game's words (i18n.NATIONS_JA, FAME_AREAS_JA, MISSION_LOGS_JA)
 J.NATION_NAMES_JA = { [0] = 'サンドリア', [1] = 'バストゥーク', [2] = 'ウィンダス' };
 J.FAME_AREAS_JA = { sandoria = 'サンドリア', bastok = 'バストゥーク', windurst = 'ウィンダス', norg = 'ノーグ' };
 J.MISSION_LOGS_JA = { [0] = 'サンドリア', [1] = 'バストゥーク', [2] = 'ウィンダス', [3] = 'ジラートの幻影',
-    [4] = 'アトルガンの秘宝' };
+    [4] = 'アトルガンの秘宝', [6] = 'プロマシアの呪縛' };
 
 -- The mission ids of the world (scripts/globals/missions.lua): the server lists a log's missions by their English
 -- names, and the game's Japanese names go by id. { [log] = { [name, letters and digits only] = id } }
@@ -2507,7 +2513,7 @@ function J.missionShown(log, st)
     if not isJa() then return st.name; end
     if J.missionIds == nil then
         J.missionIds = {};
-        local logs = { SANDORIA = 0, BASTOK = 1, WINDURST = 2, ZILART = 3, TOAU = 4 };
+        local logs = { SANDORIA = 0, BASTOK = 1, WINDURST = 2, ZILART = 3, TOAU = 4, COP = 6 };
         local path = serverPath('scripts\\globals\\missions.lua');
         local f = path and io.open(path, 'r');
         local at = nil;
@@ -2525,6 +2531,13 @@ function J.missionShown(log, st)
     end
     local id = (J.missionIds[log] or {})[J.placeKey(st.name)];
     return id and J.missionJa(log, id) or st.name;
+end
+
+function J.missionLogName(log)
+    for _, l in ipairs(MISSION_LOGS) do
+        if l[1] == log then return G(l[2], J.MISSION_LOGS_JA[log]); end
+    end
+    return 'Mission log ' .. tostring(log);
 end
 
 function J.nationName(i)
@@ -2601,7 +2614,7 @@ local function missionsTab()
         end
     end
     local log = S.missionLog;
-    local logName = G(MISSION_LOGS[log + 1][2], J.MISSION_LOGS_JA[log]);
+    local logName = J.missionLogName(log);
     local key = 'missions:' .. log;
     want(key, 'missions ' .. log);
     if log <= 2 and log ~= n.nation then
@@ -2610,7 +2623,8 @@ local function missionsTab()
     end
     wrapped('"Done through" flags the missions before it done and the ones after it not done, as in the desktop app; ' ..
         "a nation's rank, the titles and the key items the missions hand out come with them (not the ones a done " ..
-        'mission uses up). Missions marked not done keep their key items.', C.muted);
+        'mission uses up). Missions marked not done keep their key items. Chains of Promathia counts every mission ' ..
+        'before the current one as done, so only its current mission moves.', C.muted);
     local steps = S.q[key];
     if steps == nil then txt('Asking the server...', C.muted); return; end
     local mk = 'missions:' .. log;
@@ -3102,6 +3116,8 @@ local function unlocksTab()
             runic[#runic + 1] = { key = tostring(n), name = J.placeName(name), on = bit.band(ft.runic or 0, bit.lshift(1, n)) ~= 0 };
         end
         openList('Runic portals (staging points)', 'runic', runic, 'Open', 'runic', nil, '移送の幻灯');
+        wrapped('Their portals back stay shut before Immortal Sentries and while you hold the Supplies Package: hand ' ..
+            'it to the Immortal by the portal (none at Nyzul Isle).', C.muted);
     end
     local hps = {};
     for _, hp in ipairs(HOME_POINTS) do

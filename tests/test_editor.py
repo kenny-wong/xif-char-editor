@@ -298,6 +298,17 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(r.skill_cap("dagger", 6, 75), 269)                # THF A in the era (A+ only from 2014)
         self.assertEqual(r.skill_cap("katana", 1, 75), 0)                  # WAR has no katana
         self.assertNotIn("geomancy", [k for _i, k, _n in r.era_skills()])  # no GEO in the era
+        # the automaton's skills: Puppetmaster's, up to the best frame and head (A+), nobody else's
+        self.assertEqual([k for i, k, _n in r.era_skills() if 22 <= i <= 24],
+                         ["automaton_melee", "automaton_ranged", "automaton_magic"])
+        self.assertEqual(r.skill_cap("automaton_ranged", 18, 75), 276)
+        self.assertEqual(r.skill_cap("automaton_ranged", 1, 75), 0)
+        p = self.plan({"op": "set_skill", "skill": "automaton_melee", "level": 276}, {"op": "set_level", "job": "WAR", "level": 30},
+                      {"op": "set_level", "job": "PUP", "level": 75})
+        self.assertEqual(p["errors"], [])
+        p = self.plan({"op": "set_skill", "skill": "automaton_melee", "level": 277}, {"op": "set_level", "job": "WAR", "level": 30},
+                      {"op": "set_level", "job": "PUP", "level": 75})
+        self.assertTrue(p["errors"])
         p = self.plan({"op": "set_skill", "skill": "sword", "level": 276})
         self.assertTrue(p["errors"])                                       # no job high enough yet
         p = self.plan({"op": "set_skill", "skill": "sword", "level": 276}, {"op": "set_level", "job": "WAR", "level": 30},
@@ -435,14 +446,40 @@ class EditorTests(unittest.TestCase):
         self.svc.apply(self.char, [{"op": "set_missions", "log": 4, "done": 1}])     # through 1: the package, for 2
         self.assertIn(pack, held())
         self.assertNotIn(psc, held())
-        self.svc.apply(self.char, [{"op": "set_missions", "log": 4, "done": 5}])
+        done = self.svc.apply(self.char, [{"op": "set_missions", "log": 4, "done": 5}])
         self.assertIn(psc, held())
+        self.assertNotIn(pack, held())                     # held, then used up by Immortal Sentries: it would shut the portals
+        self.assertIn("Key item 'Supplies Package' taken away (Immortal Sentries uses it up).", str(done))
         self.svc.apply(self.char, [{"op": "set_missions", "log": 4, "done": 0}, {"op": "key_item", "ki": pack, "on": False},
                                    {"op": "key_item", "ki": psc, "on": False}, {"op": "key_item", "ki": pfc, "on": True}])
         self.svc.apply(self.char, [{"op": "set_missions", "log": 4, "done": 5}])
         self.assertNotIn(psc, held())                                               # promoted already: no second badge
         self.assertNotIn(pack, held())                                              # used up within the jump
         self.svc.apply(self.char, [{"op": "set_missions", "log": 4, "done": 0}, {"op": "key_item", "ki": pfc, "on": False}])
+
+    def test_cop_jump_moves_the_current_mission(self):
+        """Chains of Promathia keeps no flags: done is below the current mission, so a jump sets only that (0 when
+        none is begun, The Last Verse once the story is done), with the titles and key items as for the others."""
+        cat = next(l for l in self.svc.catalog()["mission_logs"] if l["id"] == 6)
+        self.assertEqual((cat["missions"][0]["number"], cat["missions"][1]["name"], cat["missions"][-1]["name"]),
+                         ("1-0", "The Rites of Life", "Dawn"))
+        ki = self.svc.rules.key_items
+        amulet = ki["MYSTERIOUS_AMULET"]
+        held = lambda: set(self.svc.state(self.char)["key_items"])
+        before = self.svc.state(self.char)["missions"][6]["done"]
+        self.svc.apply(self.char, [{"op": "set_missions", "log": 6, "done": 0}, {"op": "key_item", "ki": amulet, "on": False}])
+        done = self.svc.apply(self.char, [{"op": "set_missions", "log": 6, "done": 4}])     # through 1-3 The Mothercrystals
+        st = self.svc.state(self.char)["missions"][6]
+        self.assertEqual((st["done"], st["current"]), (4, "2-1 An Invitation West"))
+        self.assertIn(amulet, held())
+        self.assertIn("Current mission: 2-1 An Invitation West.", str(done))
+        self.svc.apply(self.char, [{"op": "set_missions", "log": 6, "done": len(cat["missions"])}])
+        st = self.svc.state(self.char)["missions"][6]
+        self.assertEqual((st["done"], st["current"]), (len(cat["missions"]), None))
+        self.assertNotIn(amulet, held())                                         # 3-5 uses it up
+        self.svc.apply(self.char, [{"op": "set_missions", "log": 6, "done": 0}])
+        self.assertEqual(self.svc.state(self.char)["missions"][6]["done"], 0)
+        self.svc.apply(self.char, [{"op": "set_missions", "log": 6, "done": before}])
 
     def test_merit_caps(self):
         cat = next(c for c in self.svc.catalog()["merit_categories"] if not c["job"] and len(c["merits"]) > 1)

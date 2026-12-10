@@ -12,7 +12,10 @@ try {
     $version = (& $py -c "import xifedit; print(xifedit.__version__)").Trim()
     $zip = Join-Path $root "build\XIForeverCharEditor-$version.zip"
     if (Test-Path $zip) { Remove-Item $zip }
-    Copy-Item README.md build\dist\XIForeverCharEditor\README.md
+    # the README without its GitHub-only parts (the Ko-fi badge and Support section)
+    $readme = [regex]::Replace([IO.File]::ReadAllText((Join-Path $root 'README.md')), '(?s)<!-- web-only -->.*?<!-- /web-only -->\r?\n?', '')
+    if ($readme.Contains('ko-fi.com')) { throw 'README.md has a Ko-fi link outside <!-- web-only --> ... <!-- /web-only -->.' }
+    [IO.File]::WriteAllText((Join-Path $root 'build\dist\XIForeverCharEditor\README.md'), $readme, (New-Object Text.UTF8Encoding $false))
     # no screenshots in the zip: docs\ stays out of the app and the in-game files
     Compress-Archive -Path build\dist\XIForeverCharEditor -DestinationPath $zip
     "Built $zip ({0:N1} MB)" -f ((Get-Item $zip).Length / 1MB)

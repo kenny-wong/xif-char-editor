@@ -21,7 +21,7 @@ require('modules/module_utils')
 
 local m = {} -- (a plain table: this file overrides nothing)
 
-local VERSION = '2.0.6'
+local VERSION = '2.0.8'
 local PREFIX = 'xifedit:'
 local COOP_CONFIG = 'modules/custom/lua/coop_config.lua'     -- written by the launcher at every PLAY
 -- this copy's own version line on top of upstream's VERSION (xifedit/own.py): hello and the heartbeat say both
@@ -1517,12 +1517,15 @@ end
 
 -- ---------------------------------------------------------------------------------------------- skills
 -- Combat and magic skills: the most one can hold is the best cap of the character's jobs at their levels (skill
--- gained on one job stays), as the server works it out. Lowering is always allowed. The automaton's skills and
--- chocobo digging are left out, as in the desktop editor.
+-- gained on one job stays), as the server works it out. Lowering is always allowed. Chocobo digging is left out, as
+-- in the desktop editor. The automaton's skills (auto) are Puppetmaster's: see automatonCap.
 local SKILLS = { { 1, 'Hand-to-Hand', '格闘' }, { 2, 'Dagger', '短剣' }, { 3, 'Sword', '片手剣' },
     { 4, 'Great Sword', '両手剣' }, { 5, 'Axe', '片手斧' }, { 6, 'Great Axe', '両手斧' }, { 7, 'Scythe', '両手鎌' },
     { 8, 'Polearm', '両手槍' }, { 9, 'Katana', '片手刀' }, { 10, 'Great Katana', '両手刀' }, { 11, 'Club', '片手棍' },
-    { 12, 'Staff', '両手棍' }, { 25, 'Archery', '弓術' }, { 26, 'Marksmanship', '射撃' }, { 27, 'Throwing', '投てき' },
+    { 12, 'Staff', '両手棍' },
+    { 22, 'Automaton Melee', '白兵戦', auto = true }, { 23, 'Automaton Archery', '射撃戦', auto = true },
+    { 24, 'Automaton Magic', '魔法戦', auto = true },
+    { 25, 'Archery', '弓術' }, { 26, 'Marksmanship', '射撃' }, { 27, 'Throwing', '投てき' },
     { 28, 'Guard', 'ガード' }, { 29, 'Evasion', '回避' }, { 30, 'Shield', '盾' }, { 31, 'Parry', '受け流し' },
     { 32, 'Divine Magic', '神聖魔法' }, { 33, 'Healing Magic', '回復魔法' }, { 34, 'Enhancing Magic', '強化魔法' },
     { 35, 'Enfeebling Magic', '弱体魔法' }, { 36, 'Elemental Magic', '精霊魔法' }, { 37, 'Dark Magic', '暗黒魔法' },
@@ -1535,11 +1538,71 @@ local function maxSkill(player, level, job, id)
     return ok and tonumber(cap) or 0
 end
 
+-- The automaton's skills are kept on its Puppetmaster. In use they stop at the cap of the frame and head it wears
+-- (puppetutils getSkillCap); a skill-up raises them to that cap, so the most one can hold is the best frame and
+-- head's: the best frame rank in xi.pets.automaton.skillCaps, bettered by the best head bonus.
+local PUP = 18
+local function automatonRank(id)
+    local caps = xi.pets and xi.pets.automaton and xi.pets.automaton.skillCaps
+    local best, bonus = nil, 0
+    for _, frame in pairs(caps and caps.frames or {}) do
+        local r = tonumber(frame[id])
+        if r and r > 0 and (best == nil or r < best) then
+            best = r
+        end
+    end
+
+    for _, head in pairs(caps and caps.heads or {}) do
+        local b = tonumber(head[id])
+        if b and b < bonus then
+            bonus = b
+        end
+    end
+
+    return best and math.max(1, best + bonus)
+end
+
+-- No Lua call gives a rank's cap, so a job's skill of that rank stands in: the n-th best of the distinct caps at the
+-- top level is rank n's (A+ 1, A 2 ...).
+local rankRefs = nil
+local function automatonCap(player, id, level)
+    local rank = automatonRank(id)
+    if not rank or level < 1 then
+        return 0
+    end
+
+    if not rankRefs then
+        local seen = {}
+        rankRefs = {}
+        for _, sk in ipairs(SKILLS) do
+            for job = 1, #JOBS do
+                local cap = not sk.auto and maxSkill(player, maxLevel(), job, sk[1]) or 0
+                if cap > 0 and not seen[cap] then
+                    seen[cap] = true
+                    rankRefs[#rankRefs + 1] = { cap = cap, job = job, id = sk[1] }
+                end
+            end
+        end
+
+        table.sort(rankRefs, function(a, b) return a.cap > b.cap end)
+    end
+
+    local ref = rankRefs[rank]
+    return ref and maxSkill(player, level, ref.job, ref.id) or 0
+end
+m.automatonCap = automatonCap -- (for the tests)
+
 -- the skills some job of the era has
 local function eraSkills(player)
     local out = {}
     for _, sk in ipairs(SKILLS) do
-        for job = 1, #JOBS do
+        if sk.auto then
+            if jobInEra(PUP) and automatonCap(player, sk[1], maxLevel()) > 0 then
+                out[#out + 1] = sk
+            end
+        end
+
+        for job = 1, sk.auto and 0 or #JOBS do
             if jobInEra(job) and maxSkill(player, maxLevel(), job, sk[1]) > 0 then
                 out[#out + 1] = sk
                 break
@@ -1558,7 +1621,8 @@ end
 local function skillCap(player, id, jobs)
     local best, by = 0, nil
     for _, job in ipairs(jobs) do
-        local cap = maxSkill(player, player:getJobLevel(job) or 0, job, id)
+        local cap = (id >= 22 and id <= 24) and (job == PUP and automatonCap(player, id, player:getJobLevel(job) or 0) or 0) or
+            maxSkill(player, player:getJobLevel(job) or 0, job, id)
         if cap > best then
             best, by = cap, job
         end
@@ -2095,6 +2159,44 @@ local MISSIONS = {
             { "48", "ETERNAL_MERCENARY", "Eternal Mercenary" },
         },
     },
+    [6] = { area = 'cop', name = "Chains of Promathia", ja = 'プロマシアの呪縛', era = "COP", cop = true,
+        steps = {
+            { "1-0", "ANCIENT_FLAMES_BECKON", "Ancient Flames Beckon" },
+            { "1-1", "THE_RITES_OF_LIFE", "The Rites of Life" },
+            { "1-2", "BELOW_THE_ARKS", "Below the Arks" },
+            { "1-3", "THE_MOTHERCRYSTALS", "The Mothercrystals", nil, "ANCIENT_FLAME_FOLLOWER" },
+            { "2-1", "AN_INVITATION_WEST", "An Invitation West", nil, "DEAD_BODY" },
+            { "2-2", "THE_LOST_CITY", "The Lost City" },
+            { "2-3", "DISTANT_BELIEFS", "Distant Beliefs" },
+            { "2-4", "AN_ETERNAL_MELODY", "An Eternal Melody" },
+            { "2-5", "ANCIENT_VOWS", "Ancient Vows" },
+            { "3-1", "THE_CALL_OF_THE_WYRMKING", "The Call of the Wyrmking" },
+            { "3-2", "A_VESSEL_WITHOUT_A_CAPTAIN", "A Vessel Without a Captain" },
+            { "3-3", "THE_ROAD_FORKS", "The Road Forks" },
+            { "3-4", "TENDING_AGED_WOUNDS", "Tending Aged Wounds" },
+            { "3-5", "DARKNESS_NAMED", "Darkness Named" },
+            { "4-1", "SHELTERING_DOUBT", "Sheltering Doubt" },
+            { "4-2", "THE_SAVAGE", "The Savage", nil, "NAGMOLADAS_UNDERLING" },
+            { "4-3", "THE_SECRETS_OF_WORSHIP", "The Secrets of Worship" },
+            { "4-4", "SLANDEROUS_UTTERINGS", "Slanderous Utterings", nil, "THE_LOST_ONE" },
+            { "5-1", "THE_ENDURING_TUMULT_OF_WAR", "The Enduring Tumult of War" },
+            { "5-2", "DESIRES_OF_EMPTINESS", "Desires of Emptiness" },
+            { "5-3", "THREE_PATHS", "Three Paths", nil, "TREADER_OF_AN_ICY_PAST" },
+            { "6-1", "FOR_WHOM_THE_VERSE_IS_SUNG", "For Whom the Verse is Sung" },
+            { "6-2", "A_PLACE_TO_RETURN", "A Place to Return" },
+            { "6-3", "MORE_QUESTIONS_THAN_ANSWERS", "More Questions than Answers" },
+            { "6-4", "ONE_TO_BE_FEARED", "One to be Feared" },
+            { "7-1", "CHAINS_AND_BONDS", "Chains and Bonds" },
+            { "7-2", "FLAMES_IN_THE_DARKNESS", "Flames in the Darkness", nil, "ESHANTARLS_COMRADE_IN_ARMS" },
+            { "7-3", "FIRE_IN_THE_EYES_OF_MEN", "Fire in the Eyes of Men", nil, "PRISHES_BUDDY" },
+            { "7-4", "CALM_BEFORE_THE_STORM", "Calm Before the Storm" },
+            { "7-5", "THE_WARRIORS_PATH", "The Warriors Path", nil, "SEEKER_OF_THE_LIGHT" },
+            { "8-1", "GARDEN_OF_ANTIQUITY", "Garden of Antiquity" },
+            { "8-2", "A_FATE_DECIDED", "A Fate Decided" },
+            { "8-3", "WHEN_ANGELS_FALL", "When Angels Fall" },
+            { "8-4", "DAWN", "Dawn" },
+        },
+    },
 }
 
 -- [log][mission] = { the key items its script hands out, the ones it takes back }: read the way the world's own
@@ -2245,6 +2347,20 @@ local MISSION_KEY_ITEMS = {
         FANGS_OF_THE_LION = { { 'MYTHRIL_MIRROR' }, {} },
         NASHMEIRAS_PLEA = { { 'MYTHRIL_MIRROR' }, {} },
     },
+    [6] = {
+        THE_RITES_OF_LIFE = { { 'MYSTERIOUS_AMULET' }, {} },
+        AN_INVITATION_WEST = { {}, { 'MYSTERIOUS_AMULET' } },
+        AN_ETERNAL_MELODY = { { 'MYSTERIOUS_AMULET' }, {} },
+        THE_ROAD_FORKS = { { 'CRACKED_MIMEO_MIRROR', 'MIMEO_JEWEL', 'MIMEO_FEATHER', 'SECOND_MIMEO_FEATHER', 'THIRD_MIMEO_FEATHER' }, { 'MIMEO_JEWEL', 'CRACKED_MIMEO_MIRROR', 'MIMEO_FEATHER', 'SECOND_MIMEO_FEATHER', 'THIRD_MIMEO_FEATHER' } },
+        DARKNESS_NAMED = { { 'PSOXJA_PASS' }, { 'MYSTERIOUS_AMULET' } },
+        THE_SECRETS_OF_WORSHIP = { { 'RELIQUIARIUM_KEY' }, {} },
+        THE_ENDURING_TUMULT_OF_WAR = { { 'MYSTERIOUS_AMULET_DRAINED', 'LIGHT_OF_VAHZL' }, {} },
+        THREE_PATHS = { { 'ENVELOPE_FROM_MONBERAUX', 'DELKFUTT_RECOGNITION_DEVICE' }, {} },
+        CALM_BEFORE_THE_STORM = { { 'VESSEL_OF_LIGHT', 'LETTERS_FROM_ULMIA_AND_PRISHE' }, {} },
+        THE_WARRIORS_PATH = { { 'LIGHT_OF_ALTAIEU' }, { 'MYSTERIOUS_AMULET_DRAINED' } },
+        WHEN_ANGELS_FALL = { { 'BRAND_OF_DAWN', 'BRAND_OF_TWILIGHT', 'MYSTERIOUS_AMULET_PRISHE' }, { 'MYSTERIOUS_AMULET_PRISHE' } },
+        DAWN = { { 'TEAR_OF_ALTANA' }, {} },
+    },
 }
 m.missionKeyItems = MISSION_KEY_ITEMS -- (for the tests)
 
@@ -2308,8 +2424,10 @@ function edits.missions(player, logWord, doneWord)
     for i = 1, done do
         local st = steps[i]
         if not player:hasCompletedMission(log, st.id) then
-            player:addMission(log, st.id)       -- the game completes only the current mission
-            player:completeMission(log, st.id)
+            if not m.cop then                   -- CoP's follow its current mission, set below
+                player:addMission(log, st.id)   -- the game completes only the current mission
+                player:completeMission(log, st.id)
+            end
             clearVars(player, string.format('Mission[%d][%d]', log, st.id))
             changed = changed + 1
             nowDone[#nowDone + 1] = st
@@ -2317,7 +2435,25 @@ function edits.missions(player, logWord, doneWord)
     end
 
     local cur = player:getCurrentMission(log)
-    if log <= 2 then
+    if m.cop then
+        -- Chains of Promathia keeps no flags: the server counts every mission below the current one as done. 0 is
+        -- not begun (Ancient Flames Beckon starts at Lower Delkfutt's Tower); the story ends on The Last Verse.
+        local target = done == 0 and 0 or done == #steps and ids.THE_LAST_VERSE or steps[done + 1].id
+        if target and cur ~= target then
+            if cur ~= 0 then
+                player:delMission(log, cur)
+            end
+
+            if target ~= 0 then
+                player:addMission(log, target)
+            end
+
+            changed = math.max(changed, 1)
+            auto[#auto + 1] = done == #steps and 'Current mission: none, the story is done.' or
+                'Current mission: ' .. steps[done + 1].number .. ' ' ..
+                tok('m', log .. ':' .. steps[done + 1].id, steps[done + 1].name) .. '.'
+        end
+    elseif log <= 2 then
         if cur ~= MISSION_NONE and not player:hasCompletedMission(log, cur) then
             player:delMission(log, cur)
             auto[#auto + 1] = 'No nation mission under way: take the next one from a gate guard.'
@@ -2359,6 +2495,25 @@ function edits.missions(player, logWord, doneWord)
             if ki and not taken[name] and not (badge and name:find('_WILDCAT_BADGE$')) and not player:hasKeyItem(ki) then
                 player:addKeyItem(ki)
                 auto[#auto + 1] = "Key item '" .. pretty(name:lower()) .. "' given (" .. st.name .. ').'
+            end
+        end
+    end
+
+    -- and what they used up goes, as finishing them takes it (else ToA's Supplies Package past Immortal Sentries
+    -- keeps every staging point's portal shut, with no one left to hand it to)
+    local last = {}
+    for i = 1, done do
+        local k = kis[steps[i].enum] or { {}, {} }
+        for _, name in ipairs(k[1]) do last[name] = steps[i] end
+        for _, name in ipairs(k[2]) do last[name] = steps[i] end
+    end
+
+    for _, st in ipairs(nowDone) do
+        for _, name in ipairs((kis[st.enum] or { {}, {} })[2]) do
+            local ki = xi.keyItem and xi.keyItem[name]
+            if ki and last[name] == st and player:hasKeyItem(ki) then
+                player:delKeyItem(ki)
+                auto[#auto + 1] = "Key item '" .. pretty(name:lower()) .. "' taken away (" .. st.name .. ' uses it up).'
             end
         end
     end

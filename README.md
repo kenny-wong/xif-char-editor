@@ -2,6 +2,10 @@
 
 By **NaturalGhast**
 
+<!-- web-only -->
+[![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/naturalghast)
+<!-- /web-only -->
+
 A character editor for [XI: Forever Offline](https://github.com/Hurami89/xi-forever-offline).
 
 Level jobs, unlock features, learn spells and weapon skills, raise skills and crafts, move through missions, spend merits, and give items, gil and points. You can also set fame and quests, or rename a character and change their looks. Every change follows the game's own rules, so the character loads and plays normally afterwards.
@@ -13,6 +17,10 @@ It also comes as a window **inside the game**: an Ashita add-on that edits your 
 **This copy:** v2.0.6 by NaturalGhast + v0.11.2 by Kenny Wong. See [Kenny Wong's changes](#kenny-wongs-changes).
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
+
+**New in 2.0.8:** the Missions tab has Chains of Promathia, 1-0 Ancient Flames Beckon through 8-4 Dawn. The game counts every CoP mission before the current one as done, so a jump sets the current mission, with the titles and key items those missions give (less the ones they use up). The in-game window does it too. Update the add-on on the app's In-game add-on tab, then restart the world.
+
+**New in 2.0.7:** the Skills tab has the automaton's skills (Melee, Archery, Magic), as Puppetmaster's: up to what the best frame and head allow at its level. Clear and Apply stay in view under a long list of changes. A mission jump past Immortal Sentries takes away the Supplies Package, which kept every staging point's portal back to Whitegate shut. Update the add-on on the app's In-game add-on tab, then restart the world.
 
 **New in 2.0.6:** the Feature Unlocks tab has an **Assaults cleared** list: all 52 assaults by area, ticked as cleared as finishing them does, without touching the orders you hold. The in-game window clears them too, one at a time or a whole area at once; taking one back stays the desktop app's. Update the add-on on the app's In-game add-on tab, then restart the world.
 
@@ -308,6 +316,13 @@ The in-game editor's tests need no database: they run its Lua files in LuaJIT th
 - `xifedit\desktop.py`, `run_app.py`: the desktop window, on a free port whose token only that window knows.
 - `packaging\`: the PyInstaller recipe and build script.
 - `tests\`: the tests.
+
+<!-- web-only -->
+## Support
+
+The XI Forever Character Editor is free and always will be. If it's saved you some time and you'd like to
+support its development, you can buy me a coffee on [Ko-fi](https://ko-fi.com/naturalghast).
+<!-- /web-only -->
 
 ## License
 

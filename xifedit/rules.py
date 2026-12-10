@@ -142,8 +142,8 @@ QUEST_SPELLS = frozenset(("ifrit", "titan", "leviathan", "garuda", "shiva", "ram
                           "odin", "atomos", "cait_sith", "siren"))
 
 # ----- skills (char_skills: value is the skill x 10, rank as below) -----
-# Combat and magic skills: data/enums/skill_type.yaml id -> (skills.yaml key, name). The automaton's skills (22-24)
-# follow the automaton's frame and Puppetmaster's level, so they are left out; so are chocobo riding and digging.
+# Combat and magic skills: data/enums/skill_type.yaml id -> (skills.yaml key, name). The automaton's (22-24) are below;
+# chocobo riding and digging are left out.
 SKILLS = ((1, "hand_to_hand", "Hand-to-Hand"), (2, "dagger", "Dagger"), (3, "sword", "Sword"),
           (4, "great_sword", "Great Sword"), (5, "axe", "Axe"), (6, "great_axe", "Great Axe"), (7, "scythe", "Scythe"),
           (8, "polearm", "Polearm"), (9, "katana", "Katana"), (10, "great_katana", "Great Katana"), (11, "club", "Club"),
@@ -155,6 +155,12 @@ SKILLS = ((1, "hand_to_hand", "Hand-to-Hand"), (2, "dagger", "Dagger"), (3, "swo
           (38, "summoning_magic", "Summoning Magic"), (39, "ninjutsu", "Ninjutsu"), (40, "singing", "Singing"),
           (41, "string_instrument", "String Instrument"), (42, "wind_instrument", "Wind Instrument"),
           (43, "blue_magic", "Blue Magic"), (44, "geomancy", "Geomancy"), (45, "handbell", "Handbell"))
+# The automaton's skills, kept on its Puppetmaster (char_skills like the rest). In use they stop at the cap of the frame
+# and head it wears at the Puppetmaster's level (puppetutils getSkillCap); a skill-up raises them to that cap, so the
+# most one can hold is the best frame and head's (xi.pets.automaton.skillCaps in globals/pets/automaton.lua).
+AUTOMATON_SKILLS = ((22, "automaton_melee", "Automaton Melee"), (23, "automaton_ranged", "Automaton Archery"),
+                    (24, "automaton_magic", "Automaton Magic"))
+PUP = 18
 # data/enums/skill_rank.yaml: what char_skills.rank holds for a combat skill (the main job's rank in it)
 SKILL_RANKS = ("none", "a_plus", "a", "b_plus", "b", "b_minus", "c_plus", "c", "c_minus", "d", "e", "f", "g")
 # Crafts (skill id, name). Synergy (57) came after the level 75 era. A craft's guild rank caps it at (rank + 1) x 10
@@ -180,6 +186,7 @@ ASSAULT_NAMES = {"OPERATION_BLACK_PEARL": "Operation: Black Pearl", "OPERATION_S
 ATTACH_BLOB = 36                          # char_pet.unlocked_attachments: heads, frames, 2 unused, uint32 bits[8]
 MISSION_LOGS_TOTAL, MISSION_LOG_SIZE = 15, 70   # chars.missions: per log uint16 current, upper, lower, bool done[64]
 MISSION_NONE = 0xFFFF
+COP_LOG = 6                                   # Chains of Promathia: done = below the current mission (gamedata.COP_LOG)
 NATIONS = ("San d'Oria", "Bastok", "Windurst")
 RANK_COLUMNS = ("rank_sandoria", "rank_bastok", "rank_windurst")
 # char_points columns of the era: (column, label, era switch, group). 0 .. POINTS_MAX each.
@@ -384,6 +391,9 @@ class Rules:
         self.quests, self.quest_ids = self._quests(os.path.join(server_dir, "scripts", "globals", "quests.lua"))
         self.fame_points = self._fame(os.path.join(server_dir, "scripts", "data", "fame.lua"))
         self.skill_ranks, self.skill_caps = self._skills(server_dir)
+        self.automaton_ranks = self._automaton_ranks(os.path.join(server_dir, "scripts", "globals", "pets", "automaton.lua"))
+        for key, rank in self.automaton_ranks.items():      # Puppetmaster's, at the best frame and head's rank
+            self.skill_ranks[key] = {PUP: rank}
         self._more(server_dir, mapset)
         # map.lua: craft levels (x 10) above the common cap draw on points shared by all crafts
         self.craft_common_cap = setting(mapset, "CRAFT_COMMON_CAP", 700)
@@ -433,6 +443,10 @@ class Rules:
         self.assaults = G.assaults(scripts, ASSAULT_NAMES, ASSAULT_AREAS) if self.eras.get("TOAU") else []
         self.missions = {log: rows for log, rows in G.missions(scripts).items() if self.eras.get(G.MISSION_LOGS[log][2], False)}
         self.mission_logs = {log: G.MISSION_LOGS[log][1] for log in self.missions}
+        self.cop_end = G.cop_end(scripts)
+        if self.cop_end is None:                 # no end to set: CoP stays out
+            self.missions.pop(G.COP_LOG, None)
+            self.mission_logs.pop(G.COP_LOG, None)
         cats = G.merits(self._module_files(server_dir, "merits.yaml"))
         self.merit_categories = []
         for c in cats:
@@ -491,6 +505,28 @@ class Rules:
                 elif m.group(1).isdigit():
                     caps.setdefault(int(m.group(1)), {}).update({r: int(v) for r, v in pairs.items() if v.isdigit()})
         return ranks, caps
+
+    @staticmethod
+    def _automaton_ranks(path):
+        """{automaton skill key: best rank name}: the best frame's rank in it, bettered by the best head's bonus, from
+        xi.pets.automaton.skillCaps (frames: {skill = xi.skillRank.X}, heads: {skill = -n})."""
+        text = _read(path)
+        m = re.search(r"xi\.pets\.automaton\.skillCaps\s*=\s*\{(.*?)\n\}", text, re.S)
+        if not m:
+            return {}
+        body = m.group(1)
+        heads_at = body.find("heads")
+        frames, heads = (body[:heads_at], body[heads_at:]) if heads_at >= 0 else (body, "")
+        best = {}
+        for _sid, key, _name in AUTOMATON_SKILLS:
+            ranks = [SKILL_RANKS.index(r.lower()) for r in
+                     re.findall(r"xi\.skill\.%s\s*\]\s*=\s*xi\.skillRank\.([A-Z_]+)" % key.upper(), frames)
+                     if r.lower() in SKILL_RANKS]
+            if not ranks:
+                continue
+            bonus = min([int(b) for b in re.findall(r"xi\.skill\.%s\s*\]\s*=\s*(-?\d+)" % key.upper(), heads)] + [0])
+            best[key] = SKILL_RANKS[max(1, min(ranks) + min(bonus, 0))]
+        return best
 
     @staticmethod
     def _fame(path):
@@ -597,7 +633,7 @@ class Rules:
 
     def era_skills(self):
         """(id, key, name) of the combat and magic skills some job of the era has."""
-        return [s for s in SKILLS if any(self.job_in_era(j) for j in self.skill_ranks.get(s[1], {}))]
+        return sorted(s for s in SKILLS + AUTOMATON_SKILLS if any(self.job_in_era(j) for j in self.skill_ranks.get(s[1], {})))
 
     def skill_rank(self, key, job):
         return self.skill_ranks.get(key, {}).get(job)

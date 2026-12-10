@@ -135,8 +135,15 @@ def attachments(kit):
 
 # ----------------------------------------------------------------- missions
 MISSION_LOGS = {0: ("sandoria", "San d'Oria", "BASE"), 1: ("bastok", "Bastok", "BASE"), 2: ("windurst", "Windurst", "BASE"),
-                3: ("zilart", "Rise of the Zilart", "ROTZ"), 4: ("toau", "Treasures of Aht Urhgan", "TOAU")}
-MISSION_FOLDERS = {"sandoria": 0, "bastok": 1, "windurst": 2, "rotz": 3, "toau": 4}
+                3: ("zilart", "Rise of the Zilart", "ROTZ"), 4: ("toau", "Treasures of Aht Urhgan", "TOAU"),
+                6: ("cop", "Chains of Promathia", "COP")}
+MISSION_FOLDERS = {"sandoria": 0, "bastok": 1, "windurst": 2, "rotz": 3, "toau": 4, "cop": 6}
+COP_LOG = 6
+# Chains of Promathia keeps no finished flag per mission: the server counts every mission below the current one as
+# done (hasCompletedMission), so a jump only moves the current mission. 1-0 Ancient Flames Beckon has no script of its
+# own (1-1's starts it); the story ends on The Last Verse.
+COP_FIRST = ("ANCIENT_FLAMES_BECKON", "Ancient Flames Beckon", "1-0")
+COP_END = "THE_LAST_VERSE"
 
 
 _KI_NAME = re.compile(r"xi\.(?:keyItem|ki)\.([A-Za-z0-9_]+)")
@@ -174,12 +181,11 @@ def mission_key_items(src):
 def missions(scripts):
     """{log: [{"id", "name", "number" (as the log shows it), "rank", "title", "gives", "takes"}]} in the order they
     are played, from scripts/missions/<area>/*.lua (Mission:new and its reward block; gives / takes: the key items the
-    script hands out and takes back). Chains of Promathia keeps its progress in sub-steps of a mission instead of a
-    finished flag per mission, so it is left out."""
+    script hands out and takes back). Chains of Promathia: see COP_LOG."""
     ids = {}
     text = _read(os.path.join(scripts, "globals", "missions.lua"))
     for log, (area, _name, _era) in MISSION_LOGS.items():
-        key = {0: "SANDORIA", 1: "BASTOK", 2: "WINDURST", 3: "ZILART", 4: "TOAU"}[log]
+        key = {0: "SANDORIA", 1: "BASTOK", 2: "WINDURST", 3: "ZILART", 4: "TOAU", 6: "COP"}[log]
         m = re.search(r"\[xi\.mission\.area\[xi\.mission\.log_id\." + key + r"\]\]\s*=\s*\{(.*?)\n    \}", text, re.S)
         ids[area] = {k: int(v) for k, v in re.findall(r"^\s*([A-Z][A-Z0-9_]*)\s*=\s*(\d+)", m.group(1), re.M)} if m else {}
     out = {log: [] for log in MISSION_LOGS}
@@ -199,15 +205,27 @@ def missions(scripts):
             gives, takes = mission_key_items(src)
             number = re.match(r"(\d+(?:_\d+)*)_", name)
             num = number.group(1).replace("_", "-") if number else ""
-            if log >= 3:
+            if log in (3, 4):
                 num = str(int(num.split("-")[0])) if num else ""
             pretty = re.sub(r"^\d+(_\d+)*_", "", name[:-4]).replace("_", " ")
             out[log].append({"id": ids[area][m.group(2)], "enum": m.group(2), "name": pretty, "number": num,
                              "rank": int(rank.group(1)) if rank else None, "title": title.group(1) if title else None,
                              "gives": gives, "takes": takes})
+    first, name, number = COP_FIRST
+    if out.get(COP_LOG) and first in ids["cop"]:
+        out[COP_LOG].append({"id": ids["cop"][first], "enum": first, "name": name, "number": number, "rank": None,
+                             "title": None, "gives": [], "takes": []})
     for log in out:
         out[log].sort(key=lambda x: (x["id"]))
     return out
+
+
+def cop_end(scripts):
+    """The id of The Last Verse, the current mission once the story is done (None if the world has no such id)."""
+    text = _read(os.path.join(scripts, "globals", "missions.lua"))
+    m = re.search(r"\[xi\.mission\.area\[xi\.mission\.log_id\.COP\]\]\s*=\s*\{(.*?)\n    \}", text, re.S)
+    found = m and re.search(r"^\s*%s\s*=\s*(\d+)" % COP_END, m.group(1), re.M)
+    return int(found.group(1)) if found else None
 
 
 # ----------------------------------------------------------------- merits (a small YAML reader for merits.yaml)
