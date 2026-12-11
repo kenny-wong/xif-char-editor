@@ -7,6 +7,7 @@ The character editor as a window inside the game, for **XI: Forever Offline only
 - **Jobs:** the level of the job you are on, the level cap in the world's steps (with its Limit Break quests), unlocking jobs and support jobs, and changing main and support job.
 - **Items & Gil:** gil, and an item browser with the auction house's categories, filters (name, job, level, Rare, Ex) and sorting. Items go into the inventory or any open bag, or to your **delivery box** as mail from a sender you name.
 - **Bags:** what each bag holds, removing items, and **Collect all** for the delivery box.
+- **Auto drop:** the add-on throws away the items on the character's auto-drop list, which the desktop app's Bags tab keeps. It works with the window closed too.
 - **Spells:** learn or forget spells of the world's era, one at a time or all a job can learn.
 - **Skills:** combat and magic skills up to the cap of your job and level, crafts with their ranks and the world's specialization rule, and the weapon skills quests teach.
 - **Quests:** every quest log of the era, set to not started, active or complete (a quest that unlocks a job, support jobs or a level cap does that too).

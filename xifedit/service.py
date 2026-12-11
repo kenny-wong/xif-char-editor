@@ -6,7 +6,7 @@ import struct
 import threading
 import time
 
-from . import appsettings, clientnames, i18n, ingame, itemart, itemtimes, itemuses, live, own, restarts
+from . import appsettings, autodrop, clientnames, i18n, ingame, itemart, itemtimes, itemuses, live, own, restarts
 from . import gamedata as G
 from . import rules as R
 from .character import (Catalog, Character, Editor, EditError, EQUIP_SLOTS_JA, face_label, item_type, jobs_text,
@@ -48,6 +48,7 @@ class Service:
         self.art = itemart.ItemArt(cfg.get("ffxi_client_dir") or "")      # item icons and help texts, from the client
         self.uses = itemuses.ItemUses(self.rules.server_dir, self.rules)  # what each item is for (its scripts)
         self.times = itemtimes.ItemTimes(itemtimes.path_for(kit))         # when items came into the bags
+        self.autodrop = autodrop.AutoDrop(self.addon.ashita)              # items the in-game add-on throws away
         self._tracking = None
         self.restart_hook = None              # set by server.main: starts the editor again on its files on disk
 
@@ -221,6 +222,41 @@ class Service:
             {"bag": b, "slot": s, "item": it, "kind": kind,
              "text": late if kind == "timeout" else live.detokenize(text, R.item_name)}
             for (b, s, it), (kind, text) in zip(picked, answers)]}
+
+    # -- the auto-drop list (autodrop.py): the in-game add-on throws its items away as they come into the Inventory --
+    def _autodrop_state(self, conn, charid):
+        """{"on", "items": [{item, name}], "why"}; why: what keeps the add-on from dropping anything, or None."""
+        on, ids = self.autodrop.get(charid)
+        names = {}
+        if ids:
+            cur = conn.cursor()
+            cur.execute(f"SELECT itemid, name FROM item_basic WHERE itemid IN ({','.join('?' * len(ids))})", ids)
+            names = {int(i): R.item_name(int(i), R.pretty(n)) for i, n in cur.fetchall()}
+            conn.rollback()
+        st, why = self.addon.status(), None
+        if own.own_part(st["installed"]["addon"]) < autodrop.SINCE:
+            why = ("The in-game add-on does the dropping, and the game has none, or an older one: install or update it on "
+                   "the In-game add-on tab, then type /addon reload xifedit in the game.")
+        elif st["autoload"] is False:
+            why = ("The in-game add-on does the dropping, and it doesn't load with the game: turn that on on the In-game "
+                   "add-on tab, or type /addon load xifedit in the game.")
+        return {"on": on, "items": [{"item": i, "name": names.get(i, str(i))} for i in ids], "why": why}
+
+    def change_autodrop(self, charid, add=(), remove=(), on=None):
+        """Puts items on the character's auto-drop list, takes them off, or switches the list on or off. What the
+        character wears is refused: it would be thrown away once taken off. Returns the list as state() has it."""
+        add = [int(i) for i in add or ()][:400]
+        with self.lock:
+            conn = self._conn()
+            try:
+                c = Character.load(conn, charid)
+                worn = {c.items[where]["item"] for where in c.equip.values() if where in c.items}
+                if worn & set(add):
+                    raise EditorError("An item you are wearing can't go on the auto-drop list: take it off in the game first.")
+                self.autodrop.change(c.charid, add, [int(i) for i in remove or ()], on)
+                return self._autodrop_state(conn, c.charid)
+            finally:
+                conn.close()
 
     def _move_stopped(self, conn, charid, picked, to):
         blockers = write_blockers(conn, charid)
@@ -658,6 +694,7 @@ class Service:
                           "items": [bag_item(l, s, r) for (l, s), r in sorted(c.items.items()) if l == loc]}
                          for loc in R.CONTAINERS if c.bag_sizes.get(loc, 0) > 0],
                 "items_since": since, "item_icons": self.art.available(), "live": self.live_state(conn, c.charid),
+                "autodrop": self._autodrop_state(conn, c.charid),
                 "delivery": [{"box": d["box"], "slot": d["slot"], "item": d["item"], "qty": d["qty"], "sender": d["sender"],
                               "name": i18n.game("Gil", "ギル") if d["item"] == R.GIL_ITEM else names.get(d["item"], str(d["item"])),
                               "waiting": d["box"] == R.DELIVERY_IN and incoming.index(d["slot"]) >= R.DELIVERY_SHOWN,

@@ -702,20 +702,24 @@ function bagsHtml(s) {
 Pick items: tick an item's box (or Ctrl+click it), Shift+click for every item between, drag a box over several (starting on a picked item unpicks), or a group's box for the whole group.
 Keyboard: arrows move (Up/Down down the list, Left/Right across), Space picks, Shift+arrow picks while moving, Ctrl+A picks the bag, Esc clears, Delete removes the picked items.
 Hover over an item (or move to it with the arrows) for the game's item window, with what the item is used for. Click the item to keep the window open: its names (NMs, quests, missions, NPCs) open their wiki page in your browser. ×, Esc or a click elsewhere closes it.
+Auto drop: pick items and press "Auto drop picked". From then on the in-game add-on throws every one of them away as soon as it is in the Inventory, the ones there now too. Other bags are left alone. Take an item off the list above the bags to keep it again.
 The time under each item is when the editor first saw it in the bag: the world doesn't record it. "Before tracking": it was there before ${gotText(s.items_since)}.`;
   const moveTo = s.bags.map((b) => `<option value="${b.id}">${esc(b.name)} (${b.size - b.used} free)</option>`).join("");
   return `<div class="bagtabs">${tabs}<span class="grow"></span>${mode}</div>
     <div class="bagbar"><span class="muted small">Sort</span>${sorts}
       <span class="help" tabindex="0" title="${esc(help)}${live.why && !canChange ? esc("\n\n" + live.why) : ""}">?</span>
       <span class="grow"></span>
+      <button id="adToggle" class="${adOpen(s) ? "on" : ""}" title="Show or hide the list of items thrown away automatically">Auto-drop list (${autoDrop(s).items.length})</button>
       <label class="small"><input type="checkbox" id="bagSide" ${two ? "checked" : ""} ${s.bags.length < 2 ? "disabled" : ""}> Two bags side by side</label></div>
     <div class="pickbar">
       <span class="picked ${n ? "" : "muted"}">${n} picked</span>
       <select id="movePicked" ${n && canChange ? "" : "disabled"} title="Move the picked items to another bag">
         <option value="">Move ${n || ""} picked to…</option>${moveTo}</select>
       <button class="danger big" id="rmPicked" ${n && canChange ? "" : "disabled"}>Remove ${n || ""} picked</button>
+      <button class="big" id="adPicked" ${n ? "" : "disabled"} title="Put the picked items on the auto-drop list: the in-game add-on throws them away whenever they are in the Inventory">Auto drop ${n || ""} picked</button>
       <button class="ghost" id="pickNone" ${n ? "" : "disabled"}>Clear</button>
       <span class="muted small">drag an item to another bag: move · box / Ctrl+click · Shift+click · drag a box · arrows + Space · Delete</span></div>
+    ${adOpen(s) ? autoDropHtml(s) : ""}
     <div class="bagpanes ${two ? "two" : ""}">${panes.map((b, i) => bagPane(s, b, i, sel, two)).join("")}</div>`;
 }
 
@@ -726,6 +730,7 @@ function bagPane(s, bag, side, sel, two) {
   const queuedRm = (it) => live.mode === "stopped" && queued((r) => r.op === "remove_item" && r.container === bag.id && r.slot === it.slot);
   const items = sortBagItems(bag.items);
   const free = items.filter((it) => !queuedRm(it));
+  const dropped = new Set(autoDrop(s).items.map((x) => x.item));
   const allOn = free.length > 0 && free.every((it) => sel.has(bagKey(bag.id, it)));
   // grouped by what they are sorted by, a header (one tile's room, with a box for the whole group) before each group;
   // the second line says what the sort is about first
@@ -752,7 +757,7 @@ function bagPane(s, bag, side, sel, two) {
     }
     return `${head}<div class="tile ${rq ? "pending" : ""} ${it.moving ? "moving" : ""} ${sel.has(k) ? "sel" : ""}" data-iid="${it.item}" data-k="${k}" tabindex="${k === focus ? 0 : -1}">
       <input type="checkbox" data-isel="${k}" tabindex="-1" ${sel.has(k) ? "checked" : ""} ${rq || it.moving ? "disabled" : ""} aria-label="pick">
-      ${iconImg(it.item)}<span class="tname"><span class="tline">${esc(it.name)}${it.qty > 1 ? `<b class="qty"> ×${it.qty}</b>` : ""}${it.equipped ? `<span class="tag main">E</span>` : ""}</span><span class="tsub">${esc(sub)}</span></span>
+      ${iconImg(it.item)}<span class="tname"><span class="tline">${esc(it.name)}${it.qty > 1 ? `<b class="qty"> ×${it.qty}</b>` : ""}${it.equipped ? `<span class="tag main">E</span>` : ""}</span><span class="tsub">${dropped.has(it.item) ? `<span class="tag drop" title="On the auto-drop list">auto drop</span>` : ""}${esc(sub)}</span></span>
       <button class="x" data-rm="${bag.id}:${it.slot}" tabindex="-1" data-label="${esc(it.name)}" ${rq || it.moving ? "disabled" : ""} title="Remove this item">✕</button></div>`;
   }).join("");
   const which = two && side === 1
@@ -797,6 +802,39 @@ async function removeFromBags(picks) {
       ${bad.length ? `<br>${bad.map((x) => esc(x.text)).join("<br>")}` : ""}`, bad.length ? "bad" : "ok");
   } catch (e) { banner(esc(e.message), "bad"); }
   await loadState();
+}
+
+// The auto-drop list (own 0.12.0): items the in-game add-on throws away whenever they are in the Inventory. The list
+// is kept by the editor and works with the world stopped or running; it shows above the bags once something is on it.
+const autoDrop = (s) => s.autodrop || { on: true, items: [], why: null };
+const adOpen = (s) => S.ui.adOpen ?? autoDrop(s).items.length > 0;
+function autoDropHtml(s) {
+  const ad = autoDrop(s);
+  const items = ad.items.map((x) => `<span class="adchip">${iconImg(x.item)}<span>${esc(x.name)}</span><button data-adoff="${x.item}" title="Take ${esc(x.name)} off the list: it is kept again" aria-label="Take ${esc(x.name)} off the list">✕</button></span>`).join("");
+  return `<div class="adlist ${ad.on ? "" : "off"}">
+      <label class="adon" title="Off: nothing is thrown away, and the list is kept"><input type="checkbox" id="adOn" ${ad.on ? "checked" : ""}> Auto drop ${ad.on ? "on" : "off"}</label>
+      <div class="adchips">${items || `<span class="muted small">Nothing on the list. Pick items below and press "Auto drop picked".</span>`}</div>
+      ${ad.why && ad.items.length ? `<div class="warnline small">${esc(ad.why)}</div>` : ""}</div>`;
+}
+async function changeAutoDrop(change, said) {
+  try {
+    S.state.autodrop = await api("/api/autodrop", { charid: S.charid, ...change });
+    if (said) banner(esc(said), "ok");
+  } catch (e) { banner(esc(e.message), "bad"); }
+  render();
+}
+async function addAutoDrop(picks) {
+  const listed = new Set(autoDrop(S.state).items.map((x) => x.item));
+  const worn = new Set(picks.filter((p) => p.equipped).map((p) => p.item));
+  const fresh = new Map(picks.filter((p) => !listed.has(p.item) && !worn.has(p.item)).map((p) => [p.item, p.name]));
+  const wornText = worn.size ? " What you are wearing is left out: take it off in the game first." : "";
+  if (!fresh.size) { banner(esc(worn.size ? wornText.trim() : "Already on the auto-drop list."), worn.size ? "bad" : ""); return; }
+  const all = [...fresh.values()], names = all.slice(0, 6).join(", ") + (all.length > 6 ? ` and ${all.length - 6} more` : "");
+  const elsewhere = picks.some((p) => p.bag !== 0 && fresh.has(p.item)) ? " Those in other bags stay there until you remove them or move them to the Inventory." : "";
+  if (!await ask(`Auto drop ${names}? Every one that is in the Inventory, now or later, is thrown away while you play. The Recycle Bin keeps only the last 10 things thrown away.${elsewhere}${wornText}`, "Auto drop")) return;
+  S.ui.isel = [];
+  S.ui.adOpen = true;
+  await changeAutoDrop({ add: [...fresh.keys()] }, `On the auto-drop list: ${names}.`);
 }
 
 // Moving (own 0.9.0): at once, with the world stopped (straight into the database) or while playing (in the game, through
@@ -943,6 +981,13 @@ function bindBags(p) {
   if (none) none.onclick = () => setPicks([]);
   const rm = $("#rmPicked", p);
   if (rm) rm.onclick = () => removeFromBags(bagPicks(picked()));
+  const adAdd = $("#adPicked", p);
+  if (adAdd) adAdd.onclick = () => addAutoDrop(bagPicks(picked()));
+  const adShow = $("#adToggle", p);
+  if (adShow) adShow.onclick = () => { S.ui.adOpen = !adOpen(S.state); render(); };
+  const adOn = $("#adOn", p);
+  if (adOn) adOn.onchange = () => changeAutoDrop({ on: adOn.checked });
+  p.querySelectorAll("[data-adoff]").forEach((b) => b.onclick = () => changeAutoDrop({ remove: [+b.dataset.adoff] }));
   const mv = $("#movePicked", p);
   if (mv) mv.onchange = () => { if (mv.value !== "") moveItems(bagPicks(picked()), +mv.value); };
   p.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => {

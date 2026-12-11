@@ -20,7 +20,7 @@ local imgui = require('imgui');
 local ffi = require('ffi');
 
 -- this copy's own version line on top of upstream's addon.version (xifedit/own.py); the server half says both
-local OWN_VERSION = '0.11.2';
+local OWN_VERSION = '0.12.0';
 local FULL_VERSION = addon.version .. '+' .. OWN_VERSION;
 
 ffi.cdef[[
@@ -496,6 +496,93 @@ local function sendMove(fromBag, slot, toBag, qty)
     local okM, pm = pcall(function() return AshitaCore:GetPacketManager(); end);
     if not okM or pm == nil then return false; end
     return pcall(pm.AddOutgoingPacket, pm, 0x29, b);
+end
+
+-------------------------------------------------------------------------------- auto drop (own 0.12.0)
+-- The desktop app's Bags tab keeps a list of items for each character (xifedit/autodrop.py), in this add-on's settings
+-- folder: "<charid> <on|off> <item id> ...". An item on it is thrown away once it is in the inventory, with the request
+-- the game's own menu sends (0x028), so the server's rules apply and it goes to the Recycle Bin where the world has one.
+-- Nothing is thrown away while it is worn or in the bazaar, on its way to another bag, or during zoning or an event.
+local AUTO = { on = false, ids = {}, me = nil, readAt = nil, nextAt = 0, slots = {}, READ = 2, EVERY = 0.5, SETTLE = 1,
+               RETRY = 10, TRIES = 3 };
+
+-- the character's id while it can throw things away, else nil
+function AUTO.character()
+    local ok, id = pcall(function()
+        local mm = AshitaCore:GetMemoryManager();
+        local zoning = mm:GetPlayer():GetIsZoning();
+        if zoning ~= 0 and zoning ~= false then return nil; end
+        local party = mm:GetParty();
+        if mm:GetEntity():GetStatus(party:GetMemberTargetIndex(0)) == 4 then return nil; end     -- (in an event)
+        return tonumber(party:GetMemberServerId(0));
+    end);
+    return ok and id ~= 0 and id or nil;
+end
+
+function AUTO.read(me)
+    AUTO.on, AUTO.ids = false, {};
+    local ok, base = pcall(function() return AshitaCore:GetInstallPath(); end);
+    if not ok or type(base) ~= 'string' or base == '' then return; end
+    if not base:match('[/\\]$') then base = base .. '\\'; end
+    local f = io.open(base .. 'config\\addons\\xifedit\\autodrop.txt', 'r');
+    if not f then return; end
+    local text = f:read('*a') or '';
+    f:close();
+    for row in text:gmatch('[^\r\n]+') do
+        local id, state, rest = row:match('^(%d+)%s+(%a+)(.*)$');
+        if tonumber(id) == me then
+            AUTO.on = state == 'on';
+            for n in rest:gmatch('%d+') do
+                n = tonumber(n);
+                if n > 0 and n < 65535 and not (n >= 513 and n <= 515) then AUTO.ids[n] = true; end   -- (gil, linkshells)
+            end
+        end
+    end
+end
+
+-- the client's throw-away request: [quantity 4][bag][slot]
+function AUTO.send(slot, qty)
+    local b = { 0x28, 0x06, 0, 0, qty % 256, math.floor(qty / 256) % 256, math.floor(qty / 65536) % 256, 0, 0, slot, 0, 0 };
+    return pcall(function() AshitaCore:GetPacketManager():AddOutgoingPacket(0x28, b); end);
+end
+
+-- Every frame, at work twice a second: at most one item each time. An item must have been in its slot for a second, and
+-- one the server keeps is asked for again after 10 s, 3 times in all (until its stack changes or the next zone).
+function AUTO.tick()
+    local now = os.clock();
+    if not S.isLocal or now < AUTO.nextAt then return; end
+    AUTO.nextAt = now + AUTO.EVERY;
+    local me = AUTO.character();
+    if me == nil or me ~= AUTO.me then
+        AUTO.me, AUTO.slots, AUTO.readAt = me, {}, nil;
+        if me == nil then return; end
+    end
+    if AUTO.readAt == nil or now - AUTO.readAt >= AUTO.READ then
+        AUTO.readAt = now;
+        AUTO.read(me);
+    end
+    if not AUTO.on or next(AUTO.ids) == nil then
+        AUTO.slots = {};
+        return;
+    end
+    local moving = {};
+    for _, m in ipairs(S.moves) do moving[m.id] = true; end
+    local sent = false;
+    for slot = 1, 80 do
+        local it = itemAt(0, slot);
+        if it == nil or not AUTO.ids[it.Id] or (tonumber(it.Flags) or 0) ~= 0 or moving[it.Id] then
+            AUTO.slots[slot] = nil;
+        else
+            local qty = math.max(1, tonumber(it.Count) or 1);
+            local at = AUTO.slots[slot];
+            if at == nil or at.id ~= it.Id or at.qty ~= qty then
+                AUTO.slots[slot] = { id = it.Id, qty = qty, due = now + AUTO.SETTLE, tries = 0 };
+            elseif not sent and now >= at.due and at.tries < AUTO.TRIES then
+                at.tries, at.due, sent = at.tries + 1, now + AUTO.RETRY, true;
+                AUTO.send(slot, qty);
+            end
+        end
+    end
 end
 
 -------------------------------------------------------------------------------- the pending changes
@@ -3542,6 +3629,7 @@ ashita.events.register('d3d_present', 'xifedit_present', function ()
             table.remove(S.moves, i);
         end
     end
+    AUTO.tick();
     -- a question that never got an answer frees the window after a while
     if S.busy and S.sentAt and os.clock() - S.sentAt > 12 then
         S.busy, S.applying, S.status, S.qAsk = false, false, 'No answer', nil;
