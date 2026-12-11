@@ -686,12 +686,14 @@ function bagsHtml(s) {
   const live = s.live || { mode: "stopped" };
   if (!s.bags.length) return `<h2>Bags</h2><p class="muted">No bags.</p>`;
   const panes = shownBags(s);
-  const two = panes.length > 1;
+  const list = !!S.ui.adPane;                     // the auto-drop list in place of the second bag
+  if (list) panes.length = 1;
+  const two = list || panes.length > 1;
   const key = S.ui.bagSort || "slot";
   const dirNow = S.ui.bagDir ?? (BAG_SORTS().find((x) => x[0] === key)?.[2] ?? 1);
   const sorts = BAG_SORTS().map(([k, label]) => `<button data-bagsort="${k}" class="${k === key ? "on" : ""}">${label}${k === key && k !== "slot" ? (dirNow > 0 ? " ↑" : " ↓") : ""}</button>`).join("");
   const picksIn = (b) => b.items.filter((it) => sel.has(bagKey(b.id, it))).length;
-  const tabs = s.bags.map((b) => `<button data-bagshow="${b.id}" data-drop="${b.id}" class="${b.id === panes[0].id ? "on" : ""} ${two && b.id === panes[1].id ? "on2" : ""}">${esc(b.name)} <span class="muted small">${b.items.length}/${b.size}</span>${picksIn(b) ? ` <span class="tag pend">${picksIn(b)}</span>` : ""}</button>`).join("");
+  const tabs = s.bags.map((b) => `<button data-bagshow="${b.id}" data-drop="${b.id}" class="${b.id === panes[0].id ? "on" : ""} ${two && b.id === panes[1]?.id ? "on2" : ""}">${esc(b.name)} <span class="muted small">${b.items.length}/${b.size}</span>${picksIn(b) ? ` <span class="tag pend">${picksIn(b)}</span>` : ""}</button>`).join("");
   const n = sel.size;
   const mode = {
     live: `<span class="pill ok" title="Moves and removals happen in the game at once (a backup is saved before a removal).">Playing: changes at once</span>`,
@@ -702,14 +704,14 @@ function bagsHtml(s) {
 Pick items: tick an item's box (or Ctrl+click it), Shift+click for every item between, drag a box over several (starting on a picked item unpicks), or a group's box for the whole group.
 Keyboard: arrows move (Up/Down down the list, Left/Right across), Space picks, Shift+arrow picks while moving, Ctrl+A picks the bag, Esc clears, Delete removes the picked items.
 Hover over an item (or move to it with the arrows) for the game's item window, with what the item is used for. Click the item to keep the window open: its names (NMs, quests, missions, NPCs) open their wiki page in your browser. ×, Esc or a click elsewhere closes it.
-Auto drop: pick items and press "Auto drop picked". From then on the in-game add-on throws every one of them away as soon as it is in the Inventory, the ones there now too. Other bags are left alone. Take an item off the list above the bags to keep it again.
+Auto drop: pick items and press "Auto drop picked", or drag them onto the Auto-drop list tab. From then on the in-game add-on throws every one of them away as soon as it is in the Inventory, the ones there now too. Other bags are left alone. The tab opens the list beside the bag: ✕ on an item takes it off, so it is kept again.
 The time under each item is when the editor first saw it in the bag: the world doesn't record it. "Before tracking": it was there before ${gotText(s.items_since)}.`;
   const moveTo = s.bags.map((b) => `<option value="${b.id}">${esc(b.name)} (${b.size - b.used} free)</option>`).join("");
-  return `<div class="bagtabs">${tabs}<span class="grow"></span>${mode}</div>
+  const adTab = `<button id="adToggle" data-drop="auto" class="adtab ${list ? "on2" : ""}" title="Show the items thrown away automatically in the second pane (drag items here to add them)">Auto-drop list <span class="muted small">${autoDrop(s).items.length}</span></button>`;
+  return `<div class="bagtabs">${tabs}${adTab}<span class="grow"></span>${mode}</div>
     <div class="bagbar"><span class="muted small">Sort</span>${sorts}
       <span class="help" tabindex="0" title="${esc(help)}${live.why && !canChange ? esc("\n\n" + live.why) : ""}">?</span>
       <span class="grow"></span>
-      <button id="adToggle" class="${adOpen(s) ? "on" : ""}" title="Show or hide the list of items thrown away automatically">Auto-drop list (${autoDrop(s).items.length})</button>
       <label class="small"><input type="checkbox" id="bagSide" ${two ? "checked" : ""} ${s.bags.length < 2 ? "disabled" : ""}> Two bags side by side</label></div>
     <div class="pickbar">
       <span class="picked ${n ? "" : "muted"}">${n} picked</span>
@@ -719,8 +721,7 @@ The time under each item is when the editor first saw it in the bag: the world d
       <button class="big" id="adPicked" ${n ? "" : "disabled"} title="Put the picked items on the auto-drop list: the in-game add-on throws them away whenever they are in the Inventory">Auto drop ${n || ""} picked</button>
       <button class="ghost" id="pickNone" ${n ? "" : "disabled"}>Clear</button>
       <span class="muted small">drag an item to another bag: move · box / Ctrl+click · Shift+click · drag a box · arrows + Space · Delete</span></div>
-    ${adOpen(s) ? autoDropHtml(s) : ""}
-    <div class="bagpanes ${two ? "two" : ""}">${panes.map((b, i) => bagPane(s, b, i, sel, two)).join("")}</div>`;
+    <div class="bagpanes ${two ? "two" : ""}">${panes.map((b, i) => bagPane(s, b, i, sel, two)).join("")}${list ? autoDropPane(s) : ""}</div>`;
 }
 
 // One bag: its header (which bag, how full, a box for all of it) and its tiles. The whole pane takes items dropped on it.
@@ -805,16 +806,24 @@ async function removeFromBags(picks) {
 }
 
 // The auto-drop list (own 0.12.0): items the in-game add-on throws away whenever they are in the Inventory. The list
-// is kept by the editor and works with the world stopped or running; it shows above the bags once something is on it.
+// is kept by the editor and works with the world stopped or running. The Auto-drop list tab opens it as the second pane, in
+// place of the second bag; items dragged onto the pane or the tab go on it.
 const autoDrop = (s) => s.autodrop || { on: true, items: [], why: null };
-const adOpen = (s) => S.ui.adOpen ?? autoDrop(s).items.length > 0;
-function autoDropHtml(s) {
+function autoDropPane(s) {
   const ad = autoDrop(s);
-  const items = ad.items.map((x) => `<span class="adchip">${iconImg(x.item)}<span>${esc(x.name)}</span><button data-adoff="${x.item}" title="Take ${esc(x.name)} off the list: it is kept again" aria-label="Take ${esc(x.name)} off the list">✕</button></span>`).join("");
-  return `<div class="adlist ${ad.on ? "" : "off"}">
-      <label class="adon" title="Off: nothing is thrown away, and the list is kept"><input type="checkbox" id="adOn" ${ad.on ? "checked" : ""}> Auto drop ${ad.on ? "on" : "off"}</label>
-      <div class="adchips">${items || `<span class="muted small">Nothing on the list. Pick items below and press "Auto drop picked".</span>`}</div>
-      ${ad.why && ad.items.length ? `<div class="warnline small">${esc(ad.why)}</div>` : ""}</div>`;
+  const tiles = ad.items.map((x) => {
+    const held = s.bags.map((b) => [b.name, b.items.filter((it) => it.item === x.item).reduce((n, it) => n + it.qty, 0)]).filter(([, n]) => n);
+    return `<div class="tile" data-iid="${x.item}" data-k="drop:${x.item}" tabindex="0">${iconImg(x.item)}<span class="tname"><span class="tline">${esc(x.name)}</span>
+      <span class="tsub">${esc(held.map(([bag, n]) => `${bag} ×${n}`).join(" · ") || "none in your bags")}</span></span>
+      <button class="x" data-adoff="${x.item}" tabindex="-1" title="Take ${esc(x.name)} off the list: it is kept again" aria-label="Take ${esc(x.name)} off the list">✕</button></div>`;
+  }).join("");
+  return `<section class="bagpane adpane ${ad.on ? "" : "off"}" data-drop="auto">
+      <div class="panehead"><b>Auto-drop list</b><span class="muted small">${ad.items.length}</span>
+        <label class="small" title="Off: nothing is thrown away, and the list is kept"><input type="checkbox" id="adOn" ${ad.on ? "checked" : ""}> ${ad.on ? "On" : "Off"}</label>
+        <span class="grow"></span><button class="ghost" id="adClose" title="Close the list" aria-label="Close the auto-drop list">✕ Close</button></div>
+      ${ad.why && ad.items.length ? `<div class="warnline small">${esc(ad.why)}</div>` : ""}
+      ${tiles ? `<div class="tiles">${tiles}</div>` : `<p class="muted empty">Nothing on the list. Drag items here, or pick them and press "Auto drop picked".</p>`}
+    </section>`;
 }
 async function changeAutoDrop(change, said) {
   try {
@@ -833,7 +842,7 @@ async function addAutoDrop(picks) {
   const elsewhere = picks.some((p) => p.bag !== 0 && fresh.has(p.item)) ? " Those in other bags stay there until you remove them or move them to the Inventory." : "";
   if (!await ask(`Auto drop ${names}? Every one that is in the Inventory, now or later, is thrown away while you play. The Recycle Bin keeps only the last 10 things thrown away.${elsewhere}${wornText}`, "Auto drop")) return;
   S.ui.isel = [];
-  S.ui.adOpen = true;
+  S.ui.adPane = true;
   await changeAutoDrop({ add: [...fresh.keys()] }, `On the auto-drop list: ${names}.`);
 }
 
@@ -966,7 +975,7 @@ function bindBags(p) {
     render();
   };
   const side = $("#bagSide", p);
-  if (side) side.onchange = () => { S.ui.bagSide = side.checked; render(); };
+  if (side) side.onchange = () => { S.ui.bagSide = side.checked; if (!side.checked) S.ui.adPane = false; render(); };
   p.querySelectorAll("[data-bagsort]").forEach((b) => b.onclick = () => {
     const k = b.dataset.bagsort, first = BAG_SORTS().find((x) => x[0] === k)[2];
     if ((S.ui.bagSort || "slot") === k) S.ui.bagDir = -(S.ui.bagDir ?? first);
@@ -984,7 +993,13 @@ function bindBags(p) {
   const adAdd = $("#adPicked", p);
   if (adAdd) adAdd.onclick = () => addAutoDrop(bagPicks(picked()));
   const adShow = $("#adToggle", p);
-  if (adShow) adShow.onclick = () => { S.ui.adOpen = !adOpen(S.state); render(); };
+  if (adShow) adShow.onclick = () => { S.ui.adPane = !S.ui.adPane; render(); };
+  const adClose = $("#adClose", p);
+  if (adClose) adClose.onclick = () => { S.ui.adPane = false; render(); };
+  p.querySelectorAll(".adpane .tile").forEach((row) => {
+    row.onclick = (e) => { if (!e.target.closest("button")) S.pinTip?.(row, e); };
+    row.onkeydown = (e) => { if (e.key === "Delete") { e.preventDefault(); changeAutoDrop({ remove: [+row.dataset.iid] }); } };
+  });
   const adOn = $("#adOn", p);
   if (adOn) adOn.onchange = () => changeAutoDrop({ on: adOn.checked });
   p.querySelectorAll("[data-adoff]").forEach((b) => b.onclick = () => changeAutoDrop({ remove: [+b.dataset.adoff] }));
@@ -1006,7 +1021,7 @@ function bindBags(p) {
     const keys = groupKeys(h);
     pickRun(keys, keys.some((k) => !picked().includes(k)));
   });
-  p.querySelectorAll(".tiles").forEach((grid) => bindBagGrid(grid, { usable, picked, setPicks, pickRun }));
+  p.querySelectorAll(".tiles[data-bag]").forEach((grid) => bindBagGrid(grid, { usable, picked, setPicks, pickRun }));
 }
 
 // One bag's tiles: clicks, the keyboard, a box dragged over them to pick, and an item dragged out to another bag.
@@ -1096,7 +1111,8 @@ function bindBagGrid(grid, { usable, picked, setPicks, pickRun }) {
     let box = null, ghost = null, over = null, touched = [];
     const dropAt = (x, y) => {
       const t = document.elementFromPoint(x, y)?.closest?.("[data-drop]");
-      return t && +t.dataset.drop !== bag && carried.length && canChangeItems(S.state) ? t : null;
+      if (!t || !carried.length) return null;
+      return t.dataset.drop === "auto" || (+t.dataset.drop !== bag && canChangeItems(S.state)) ? t : null;
     };
     const move = (m) => {
       if (!box && !ghost && Math.hypot(m.clientX - start.x, m.clientY - start.y) < 6) return;
@@ -1116,7 +1132,7 @@ function bindBagGrid(grid, { usable, picked, setPicks, pickRun }) {
         }
         const first = rows.find((r) => r.dataset.k === carried[0]);
         const name = first?.querySelector(".tline")?.firstChild?.textContent || "";
-        const to = bagById(S.state, +target.dataset.drop)?.name || "";
+        const to = target.dataset.drop === "auto" ? "Auto-drop list" : bagById(S.state, +target.dataset.drop)?.name || "";
         ghost.innerHTML = `${first?.querySelector(".icon")?.outerHTML || ""}<span>${esc(carried.length > 1
           ? `${carried.length} items → ${to}` : `${name} → ${to}`)}</span>`;
         Object.assign(ghost.style, { left: `${m.clientX + 14}px`, top: `${m.clientY + 10}px`, display: "" });
@@ -1150,7 +1166,8 @@ function bindBagGrid(grid, { usable, picked, setPicks, pickRun }) {
       box?.remove();
       ghost?.remove();
       over?.classList.remove("dropover");
-      if (target) moveItems(bagPicks(carried), +target.dataset.drop);
+      if (target?.dataset.drop === "auto") addAutoDrop(bagPicks(carried));
+      else if (target) moveItems(bagPicks(carried), +target.dataset.drop);
       else if (box && box.style.display !== "none") pickRun(touched.map((t) => t.dataset.k), !unpick);
       else rows.forEach((t) => t.classList.remove("drag-on", "drag-off"));
     };
