@@ -40,6 +40,22 @@ class OwnVersionTests(unittest.TestCase):
                            (None, "2.0.8+0.11.2", True)):
             self.assertEqual(own.older(a, b), want, (a, b))
 
+    def test_the_page_says_the_version_a_restart_waits_for(self):
+        """app.js restartEditor reloads once the new copy's page has "v<version on disk> " in it."""
+        import threading
+        import urllib.request
+        from xifedit import restarts, server
+        with open(os.path.join(server.STATIC, "app.js"), encoding="utf-8") as handle:
+            self.assertIn("page.includes(`v${want} `)", handle.read())
+        httpd, url = server.make_server(None, 0, None)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            page = urllib.request.urlopen(f"http://127.0.0.1:{httpd.server_address[1]}/", timeout=5).read().decode("utf-8")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+        self.assertIn(f"v{restarts.version_on_disk(os.path.join(ROOT, 'xifedit'))} ", page)
+
     def test_each_lua_half_has_its_own_number(self):
         server = os.path.join(ROOT, "ingame", "server", "xifedit.lua")
         addon = os.path.join(ROOT, "ingame", "addon", "xifedit", "xifedit.lua")

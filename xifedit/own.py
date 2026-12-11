@@ -15,7 +15,7 @@ import re
 
 from . import __author__, __version__
 
-VERSION = "0.12.1"
+VERSION = "0.12.2"
 AUTHOR = "Kenny Wong"
 FULL = f"{__version__}+{VERSION}"
 LABEL = f"v{__version__} by {__author__} + v{VERSION} by {AUTHOR}"

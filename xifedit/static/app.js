@@ -569,7 +569,7 @@ async function restartEditor() {
   S.restartBusy = true;
   drawRestarts(`Restarting the editor on ${esc(want)}…`);
   try { await api("/api/restart-editor", {}); } catch (e) { S.restartBusy = false; drawRestarts(esc(e.message), "bad"); return; }
-  // the new copy has a new page (and a new key): reload once it serves its own version
+  // the new copy has a new page (and a new key): reload once it serves its own version (index.html's editor-version)
   for (let i = 0; i < 60; i++) {
     await new Promise((res) => setTimeout(res, 700));
     try {
