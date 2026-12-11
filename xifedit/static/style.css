@@ -238,10 +238,12 @@ button.danger.big:not(:disabled) { background: #4a1f24; }
 .bagpanes.two .bagpane { background: rgba(255, 255, 255, .015); padding: 4px; }
 .panehead { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; padding: 0 6px; min-height: 26px; }
 .panehead .grow { flex: 1; }
-.panehead select { padding: 2px 6px; font-weight: 600; }
+.panetabs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.panetabs button { padding: 2px 8px; white-space: nowrap; }
+.panetabs button.on { background: var(--panel); font-weight: 600; }
 .bagpane .empty { padding: 24px 8px; text-align: center; }
 .bagpane.dropover { outline-color: var(--accent2); background: rgba(111, 168, 220, .08); }
-.bagtabs button.dropover { outline: 2px solid var(--accent2); background: #1c2c46; }
+.bagtabs button.dropover, .panetabs button.dropover { outline: 2px solid var(--accent2); background: #1c2c46; }
 /* the browser's own image dragging would swallow the mouse moves of a drag to another bag */
 .tile, .tile img { -webkit-user-drag: none; user-select: none; }
 .tile.moving { opacity: .55; background: #1a2a3a; }
@@ -252,9 +254,9 @@ button.danger.big:not(:disabled) { background: #4a1f24; }
 
 /* the auto-drop list: its tab beside the bags', and the pane it opens in place of the second bag */
 .bagtabs .adtab { margin-left: 8px; }
-.panehead label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.panehead label { flex: none; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .panehead label input { margin: 0; }
-#adClose { padding: 2px 10px; }
+#adClose { flex: none; padding: 2px 10px; }
 .adpane .tile button.x { visibility: visible; }
 .adpane .tile button.x:hover { border-color: #6b3036; }
 .adpane.off .tiles { opacity: .5; }

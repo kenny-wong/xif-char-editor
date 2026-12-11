@@ -707,8 +707,8 @@ Hover over an item (or move to it with the arrows) for the game's item window, w
 Auto drop: pick items and press "Auto drop picked", or drag them onto the Auto-drop list tab. From then on the in-game add-on throws every one of them away as soon as it is in the Inventory, the ones there now too. Other bags are left alone. The tab opens the list beside the bag: ✕ on an item takes it off, so it is kept again.
 The time under each item is when the editor first saw it in the bag: the world doesn't record it. "Before tracking": it was there before ${gotText(s.items_since)}.`;
   const moveTo = s.bags.map((b) => `<option value="${b.id}">${esc(b.name)} (${b.size - b.used} free)</option>`).join("");
-  const adTab = `<button id="adToggle" data-drop="auto" class="adtab ${list ? "on2" : ""}" title="Show the items thrown away automatically in the second pane (drag items here to add them)">Auto-drop list <span class="muted small">${autoDrop(s).items.length}</span></button>`;
-  return `<div class="bagtabs">${tabs}${adTab}<span class="grow"></span>${mode}</div>
+  const adTab = `<button data-pane2="auto" data-drop="auto" class="adtab" title="Show the items thrown away automatically in the second pane (drag items here to add them)">Auto-drop list <span class="muted small">${autoDrop(s).items.length}</span></button>`;
+  return `<div class="bagtabs">${tabs}${two ? "" : adTab}<span class="grow"></span>${mode}</div>
     <div class="bagbar"><span class="muted small">Sort</span>${sorts}
       <span class="help" tabindex="0" title="${esc(help)}${live.why && !canChange ? esc("\n\n" + live.why) : ""}">?</span>
       <span class="grow"></span>
@@ -722,6 +722,12 @@ The time under each item is when the editor first saw it in the bag: the world d
       <button class="ghost" id="pickNone" ${n ? "" : "disabled"}>Clear</button>
       <span class="muted small">drag an item to another bag: move · box / Ctrl+click · Shift+click · drag a box · arrows + Space · Delete</span></div>
     <div class="bagpanes ${two ? "two" : ""}">${panes.map((b, i) => bagPane(s, b, i, sel, two)).join("")}${list ? autoDropPane(s) : ""}</div>`;
+}
+
+// The second pane's tabs: every bag, then the auto-drop list. Items can be dropped on them, as on the bags' tabs above.
+function paneTabs(s, shown) {
+  const tab = (id, name, title) => `<button data-pane2="${id}" data-drop="${id}" class="${id === shown ? "on" : ""}" title="${esc(title)}">${esc(name)}</button>`;
+  return `<div class="panetabs">${s.bags.map((b) => tab(b.id, b.name, `${b.items.length}/${b.size}`)).join("")}${tab("auto", "Auto-drop list", "Items thrown away automatically (drag items here to add them)")}</div>`;
 }
 
 // One bag: its header (which bag, how full, a box for all of it) and its tiles. The whole pane takes items dropped on it.
@@ -762,7 +768,7 @@ function bagPane(s, bag, side, sel, two) {
       <button class="x" data-rm="${bag.id}:${it.slot}" tabindex="-1" data-label="${esc(it.name)}" ${rq || it.moving ? "disabled" : ""} title="Remove this item">✕</button></div>`;
   }).join("");
   const which = two && side === 1
-    ? `<select data-paneshow title="The bag on this side">${s.bags.map((b) => `<option value="${b.id}" ${b.id === bag.id ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select>`
+    ? paneTabs(s, bag.id)
     : `<b>${esc(bag.name)}</b>`;
   return `<section class="bagpane" data-drop="${bag.id}">
       <div class="panehead">${which}<span class="muted small">${bag.items.length}/${bag.size}</span><span class="grow"></span>
@@ -818,7 +824,7 @@ function autoDropPane(s) {
       <button class="x" data-adoff="${x.item}" tabindex="-1" title="Take ${esc(x.name)} off the list: it is kept again" aria-label="Take ${esc(x.name)} off the list">✕</button></div>`;
   }).join("");
   return `<section class="bagpane adpane ${ad.on ? "" : "off"}" data-drop="auto">
-      <div class="panehead"><b>Auto-drop list</b><span class="muted small">${ad.items.length}</span>
+      <div class="panehead">${paneTabs(s, "auto")}<span class="muted small">${ad.items.length}</span>
         <label class="small" title="Off: nothing is thrown away, and the list is kept"><input type="checkbox" id="adOn" ${ad.on ? "checked" : ""}> ${ad.on ? "On" : "Off"}</label>
         <span class="grow"></span><button class="ghost" id="adClose" title="Close the list" aria-label="Close the auto-drop list">✕ Close</button></div>
       ${ad.why && ad.items.length ? `<div class="warnline small">${esc(ad.why)}</div>` : ""}
@@ -967,13 +973,14 @@ function bindBags(p) {
     S.ui.bagShown = id;
     render();
   });
-  const right = $("[data-paneshow]", p);
-  if (right) right.onchange = () => {
-    const id = +right.value;
+  p.querySelectorAll("[data-pane2]").forEach((b) => b.onclick = () => {
+    S.ui.adPane = b.dataset.pane2 === "auto";
+    if (S.ui.adPane) { render(); return; }
+    const id = +b.dataset.pane2;
     if (id === S.ui.bagShown) S.ui.bagShown = S.ui.bagShown2;
     S.ui.bagShown2 = id;
     render();
-  };
+  });
   const side = $("#bagSide", p);
   if (side) side.onchange = () => { S.ui.bagSide = side.checked; if (!side.checked) S.ui.adPane = false; render(); };
   p.querySelectorAll("[data-bagsort]").forEach((b) => b.onclick = () => {
@@ -992,8 +999,6 @@ function bindBags(p) {
   if (rm) rm.onclick = () => removeFromBags(bagPicks(picked()));
   const adAdd = $("#adPicked", p);
   if (adAdd) adAdd.onclick = () => addAutoDrop(bagPicks(picked()));
-  const adShow = $("#adToggle", p);
-  if (adShow) adShow.onclick = () => { S.ui.adPane = !S.ui.adPane; render(); };
   const adClose = $("#adClose", p);
   if (adClose) adClose.onclick = () => { S.ui.adPane = false; render(); };
   p.querySelectorAll(".adpane .tile").forEach((row) => {
