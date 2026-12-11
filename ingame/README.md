@@ -101,7 +101,7 @@ The in-game editor has two halves, and both are needed:
 - **the server module** `server/xifedit.lua`, which the world loads when it starts and which makes the changes;
 - **the Ashita add-on** `addon/xifedit/xifedit.lua`, the window you see in the game.
 
-They share the desktop app's version number (2.0.8). Use both halves from the same version: when they differ, the add-on's header says "World has v…: restart the world".
+Each has its own version, which goes up only when that half changes. The desktop app's **In-game add-on** tab shows which versions it supports and whether one needs an update. When the world's half is older than the add-on needs, the add-on's header says "World has v…, needs v…: restart the world".
 
 ### With the desktop app (one button)
 

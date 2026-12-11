@@ -24,8 +24,10 @@ local m = {} -- (a plain table: this file overrides nothing)
 local VERSION = '2.0.8'
 local PREFIX = 'xifedit:'
 local COOP_CONFIG = 'modules/custom/lua/coop_config.lua'     -- written by the launcher at every PLAY
--- this copy's own version line on top of upstream's VERSION (xifedit/own.py): hello and the heartbeat say both
-local OWN_VERSION = '0.12.0'
+-- this file's own version line on top of upstream's VERSION: hello and the heartbeat say both. It goes up only when this
+-- file changes (to the editor's version of that day, xifedit/own.py), so an editor update alone asks for no restart.
+-- The add-on's SERVER_NEEDED goes up with it.
+local OWN_VERSION = '0.11.2'
 local FULL_VERSION = VERSION .. '+' .. OWN_VERSION
 
 local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG',

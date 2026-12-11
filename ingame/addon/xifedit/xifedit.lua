@@ -19,9 +19,12 @@ require('common');
 local imgui = require('imgui');
 local ffi = require('ffi');
 
--- this copy's own version line on top of upstream's addon.version (xifedit/own.py); the server half says both
-local OWN_VERSION = '0.12.0';
+-- this file's own version line on top of upstream's addon.version; it goes up only when this file changes (to the
+-- editor's version of that day, xifedit/own.py)
+local OWN_VERSION = '0.12.1';
 local FULL_VERSION = addon.version .. '+' .. OWN_VERSION;
+-- the server half this add-on needs, or a newer one (its OWN_VERSION)
+local SERVER_NEEDED = addon.version .. '+0.11.2';
 
 ffi.cdef[[
     const wchar_t* GetCommandLineW(void);
@@ -2073,6 +2076,20 @@ local function scopeButtons(label, key, action, titles, note)
 end
 
 -- what the window says when the world's server module is older than this add-on
+-- is version a ("2.0.8+0.11.2") older than b? One without an own part is from before the own version line: older.
+function J.older(a, b)
+    local function parts(v)
+        local n = { tostring(v or ''):match('^(%d+)%.(%d+)%.(%d+)%+(%d+)%.(%d+)%.(%d+)$') };
+        for i = 1, 6 do n[i] = tonumber(n[i]) or -1; end
+        return n;
+    end
+    local x, y = parts(a), parts(b);
+    for i = 1, 6 do
+        if x[i] ~= y[i] then return x[i] < y[i]; end
+    end
+    return false;
+end
+
 function J.tooOld()
     return 'The server module in your world is older than this add-on: copy the new one, then stop the world ' ..
         'and PLAY again.';
@@ -3403,9 +3420,9 @@ local function header()
         local status = S.status or 'Not asked yet';
         addPill(S.refused and 'Refused' or (S.server and 'Your world on this PC'
                 or status), S.refused and 'bad' or (S.server and 'ok' or 'warn'));
-        if S.server and S.server.version and S.server.version ~= FULL_VERSION then
-            -- the two halves come as one version: an older world half misses what this add-on asks for
-            addPill('World has v' .. S.server.version .. ': restart the world', 'warn');
+        if S.server and S.server.version and J.older(S.server.version, SERVER_NEEDED) then
+            -- an older world half misses what this add-on asks for
+            addPill('World has v' .. S.server.version .. ', needs v' .. SERVER_NEEDED .. ': restart the world', 'warn');
         end
         if S.char then
             local sub = S.char.sub ~= '-' and S.char.sub or '';

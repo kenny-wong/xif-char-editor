@@ -5,6 +5,7 @@ in-game add-on's installer
     .venv\\Scripts\\python.exe -m unittest tests.test_app_parts -v
 """
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -180,7 +181,8 @@ class InstallTests(unittest.TestCase):
         st = self.inst.status()
         self.assertTrue(os.path.isdir(bundled_dir()))
         self.assertTrue(st["kit_ok"])
-        self.assertEqual(st["bundled"]["server"], st["bundled"]["addon"])     # the two halves ship as one version
+        self.assertTrue(st["bundled"]["server"] and st["bundled"]["addon"])     # (each half has its own version)
+        self.assertEqual(st["needs"], {"server": True, "addon": True})
         self.assertEqual(st["installed"], {"server": None, "addon": None})
         self.assertFalse(st["current"])
         self.assertEqual(st["script"], "xiforever.txt")
@@ -210,6 +212,16 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(st["autoload"])
         self.assertEqual(self.read(self.script), self.SCRIPT)
         self.assertTrue(os.path.isfile(keep))                                 # only the add-on's own files go
+
+    def test_only_an_older_half_needs_an_update(self):
+        self.inst.install()
+        server = os.path.join(self.kit, r"server\modules\custom\late\xifedit.lua")
+        was = self.read(server)
+        for own_version, needs in (("0.0.1", True), ("99.0.0", False)):
+            with open(server, "w", encoding="utf-8") as handle:
+                handle.write(re.sub(r"(?m)^local OWN_VERSION = '[^']+'", f"local OWN_VERSION = '{own_version}'", was))
+            st = self.inst.status()
+            self.assertEqual((st["needs"], st["current"]), ({"server": needs, "addon": False}, not needs), own_version)
 
     def test_install_without_autoload_and_toggle(self):
         self.inst.install(autoload=False)

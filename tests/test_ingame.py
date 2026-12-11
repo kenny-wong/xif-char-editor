@@ -1086,10 +1086,12 @@ class AddonTests(unittest.TestCase):
         lua = self.window()                                         # the world said hello with 0.5
         lua.execute("frame()")
         chips = lambda: [str(c).split("##")[0] for c in lua.globals().chips.values()]
-        self.assertIn("World has v0.5: restart the world", chips())
+        self.assertIn("World has v0.5, needs v" + SERVER_VERSION + ": restart the world", chips())
         lua.execute("hear({ 'hello|" + SERVER_VERSION + "|private' }); state(); frame()")
         self.assertIn("Your world on this PC", chips())
         self.assertFalse(any(c.startswith("World has v") for c in chips()))
+        lua.execute("hear({ 'hello|99.0.0+0.1.0|private' }); state(); frame()")
+        self.assertFalse(any(c.startswith("World has v") for c in chips()), "a newer world half is fine")
 
     def test_give_an_item_through_pending_changes(self):
         lua = self.window()

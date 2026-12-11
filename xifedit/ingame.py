@@ -15,13 +15,13 @@ import shutil
 import sys
 
 from .db import EditorError
-from .own import full
+from .own import full, older
 
 NAME = "xifedit"
 AUTOLOAD = f"/addon load {NAME}"
 SERVER_VERSION = re.compile(r"^local VERSION\s*=\s*'([^']+)'", re.M)
 ADDON_VERSION = re.compile(r"^addon\.version\s*=\s*'([^']+)'", re.M)
-OWN_VERSION = re.compile(r"^local OWN_VERSION\s*=\s*'([^']+)'", re.M)       # own.py's number, in both halves
+OWN_VERSION = re.compile(r"^local OWN_VERSION\s*=\s*'([^']+)'", re.M)       # each half's own number (own.py)
 LOAD_LINE = re.compile(r"^\s*/addon\s+load\s+(\S+)\s*$", re.I)
 BOOT_INIS = ("xiforever.ini", "phoenixsolo.ini")          # the launcher's boot file (older installs: phoenixsolo)
 SCRIPTS = ("xiforever.txt", "phoenixsolo.txt")             # the script it owns
@@ -96,7 +96,9 @@ class Install:
         return {
             "kit_ok": os.path.isdir(self.ashita) and os.path.isdir(self.server_dir),
             "bundled": bundled, "installed": installed,
-            "current": bool(installed["server"] and installed["addon"] and installed == bundled),
+            # what this editor needs is what it ships, or newer: each half has its own version (own.py)
+            "needs": {half: older(installed[half], bundled[half]) for half in bundled},
+            "current": not any(older(installed[half], bundled[half]) for half in bundled),
             "server_file": self.dst_server, "addon_folder": self.dst_addon,
             "script": os.path.basename(script) if script else None, "autoload": self._autoloads(script),
             "map_running": bool(map_running),

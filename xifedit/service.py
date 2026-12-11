@@ -96,7 +96,7 @@ class Service:
     # -- what runs old code, and restarting it (restarts.py) --
     def restarts(self):
         """{"editor": {running, on_disk, newer, can_restart}, "world": {...}}: the editor's own version against the one on
-        disk, and the map server's server half against the one this editor carries."""
+        disk, and the map server's server half against the one this editor needs."""
         on_disk = restarts.version_on_disk(os.path.dirname(os.path.abspath(__file__)))
         editor = {"running": own.FULL, "on_disk": on_disk, "newer": bool(on_disk) and on_disk != own.FULL,
                   "can_restart": self.restart_hook is not None}
@@ -107,7 +107,7 @@ class Service:
                  "outdated": False, "launcher": restarts.launcher_alive(self.db.kit)}
         if running_map and installed:                 # (a world without the in-game editor has nothing to restart for)
             world["loaded"] = self.live.alive()       # (None: a server half older than 2.4.0, which says nothing)
-            world["outdated"] = world["loaded"] != bundled
+            world["outdated"] = own.older(world["loaded"], bundled)
         return {"editor": editor, "world": world}
 
     def restart_world(self):
@@ -116,7 +116,7 @@ class Service:
         with self.lock:
             st = self.restarts()["world"]
             installed = False
-            if st["installed"] and st["installed"] != st["bundled"]:
+            if st["installed"] and own.older(st["installed"], st["bundled"]):
                 self.addon.install(autoload=bool(self.addon.status(st["map_running"]).get("autoload")))
                 installed = True
             if not st["map_running"]:

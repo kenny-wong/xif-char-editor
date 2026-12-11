@@ -502,7 +502,7 @@ function drawUpdate() {
   };
 }
 // What runs old code: this editor (its files on disk are newer) and the world's map server (it loaded an older server
-// half of the in-game editor than this editor carries). A bar offers to restart each; looked at now and every 30 s.
+// half of the in-game editor than this editor needs). A bar offers to restart each; looked at now and every 30 s.
 async function checkRestarts() {
   if (S.restartBusy) return;
   try { S.restarts = await api("/api/restarts"); } catch { return; }
@@ -524,7 +524,7 @@ function drawRestarts(note = "", kind = "") {
     const hint = note ? "" : w.launcher === "running" ? "You're in the game: quit it first (the map server stays up), or STOP and PLAY in the launcher."
       : w.launcher == null ? "The launcher isn't taking requests (is it open?): STOP and PLAY there instead."
       : "Nobody is in the world now: the restart takes about a minute.";
-    lines.push(`<div class="rline"><span><b>The map server runs the in-game editor's server half ${loaded}</b>; this editor carries ${esc(w.bundled)} (${why}).</span>
+    lines.push(`<div class="rline"><span><b>The map server runs the in-game editor's server half ${loaded}</b>; this editor needs ${esc(w.bundled)} or newer (${why}).</span>
       <button id="rsWorld" ${w.launcher === "kept" || w.launcher === "idle" ? "" : "class=\"ghost\""}>Restart map server</button>
       ${hint ? `<span class="muted small">${hint}</span>` : ""}${laterBtn("world")}</div>`);
   }
@@ -2111,7 +2111,8 @@ const TABS = {
       const v = (x) => x ? `v${esc(x)}` : `<span class="muted">not installed</span>`;
       const installed = g.installed.server || g.installed.addon;
       const label = !installed ? "Install the add-on" : g.current ? "Install again"
-        : `Update to v${esc(g.bundled.addon)}`;
+        : "Update";
+      const state = (half) => `${v(g.installed[half])} ${g.needs[half] ? `<span class="tag hc">needs v${esc(g.bundled[half] || "?")}</span>` : `<span class="muted small">up to date</span>`}`;
       const after = [
         g.map_running ? "<b>Restart the world</b>: STOP in the launcher, then PLAY. The world loads the server half only when it starts."
           : "<b>Start the world</b> with PLAY in the launcher. It loads the server half when it starts.",
@@ -2125,10 +2126,10 @@ const TABS = {
         ${g.kit_ok ? "" : `<div class="error">No XI Forever Offline found at ${esc(S.status.kit)}: it needs its Ashita and server folders.</div>`}
         <div class="card"><h3>What's installed</h3>
           <div class="kv">
-            <span>Server module <span class="muted small">(the world's half)</span></span><span>${v(g.installed.server)}</span>
-            <span>Ashita add-on <span class="muted small">(the game's half)</span></span><span>${v(g.installed.addon)}</span>
+            <span>Server module <span class="muted small">(the world's half)</span></span><span>${state("server")}</span>
+            <span>Ashita add-on <span class="muted small">(the game's half)</span></span><span>${state("addon")}</span>
             <span>Loads with the game</span><span>${g.autoload == null ? `<span class="muted">no startup script found</span>` : g.autoload ? "yes" : "no"}</span>
-            <span>This app carries</span><span>v${esc(g.bundled.addon || "?")}</span>
+            <span>This editor supports</span><span>server module v${esc(g.bundled.server || "?")}, add-on v${esc(g.bundled.addon || "?")} (or newer)</span>
           </div>
           <div class="row">
             <button id="igInstall" class="primary" ${g.kit_ok ? "" : "disabled"}>${label}</button>
