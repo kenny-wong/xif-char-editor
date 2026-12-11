@@ -617,6 +617,12 @@ class Rules:
         """The smallest level cap that allows a level."""
         return next((s for s in self.genkai_steps() if s >= level), self.max_level)
 
+    def spell_rows(self):
+        """The spells of the server's data files (gamedata.spells), or [] on a server that still keeps them in the
+        database's spell_list table."""
+        from . import gamedata as G
+        return G.spells(self._module_files(self.server_dir, "spells.yaml"), JOBS)
+
     def spell_in_era(self, content_tag):
         return not content_tag or self.eras.get(str(content_tag).upper(), False)
 

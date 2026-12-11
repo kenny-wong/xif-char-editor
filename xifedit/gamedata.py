@@ -301,6 +301,47 @@ def merits(paths):
     return cats
 
 
+# ----------------------------------------------------------------- spells
+SPELL_GROUPS = {"song": 1, "black": 2, "blue": 3, "ninjutsu": 4, "summoning": 5, "white": 6, "geomancy": 7, "trust": 8}
+
+
+def spells(paths, jobs):
+    """[(id, name, {job id: level}, content tag or None, group id)] from data/spells.yaml with the modules' patches merged
+    over it (an era module puts back the levels from before an update). jobs: the job names in id order ("WAR", ...).
+    A spell is "  name:" with a field a line below it, or "  name: {field: value, ...}" in a patch."""
+    job_ids = {name.lower(): i + 1 for i, name in enumerate(jobs)}
+    found = {}
+    for path in paths:
+        cur = inside = None
+        for raw in _read(path).splitlines():
+            line = "" if raw.lstrip().startswith("#") else raw.split(" #", 1)[0].rstrip()
+            if not line:
+                continue
+            if not line.startswith(" "):
+                inside, cur = line == "spells:", None
+                continue
+            m = re.match(r"^  (\w+):\s*(.*)$", line) if inside else None
+            if m:
+                cur = found.setdefault(m.group(1), {"id": None, "levels": {}, "tag": None, "group": 0})
+                line = m.group(2)
+            if cur is None:
+                continue
+            block = re.search(r"\bjobs:\s*\{(.*?)\}", line)
+            for job, level in re.findall(r"(\w+):\s*(\w+)", block.group(1)) if block else ():
+                if job in job_ids and level.isdigit() and int(level):
+                    cur["levels"][job_ids[job]] = int(level)
+                elif job in job_ids:
+                    cur["levels"].pop(job_ids[job], None)       # 0 or null: not learned
+            for key, value in re.findall(r"(?:^\s*|[{,]\s*)(id|group|content):\s*(\w+)", line):
+                if key == "id":
+                    cur["id"] = int(value)
+                elif key == "group":
+                    cur["group"] = SPELL_GROUPS.get(value, 0)
+                else:
+                    cur["tag"] = None if value in ("null", "none") else value.upper()
+    return [(s["id"], name, s["levels"], s["tag"], s["group"]) for name, s in found.items() if s["id"] is not None]
+
+
 # ----------------------------------------------------------------- key item categories
 KI_PATTERNS = (
     ("Maps", r"^MAP_OF_"),

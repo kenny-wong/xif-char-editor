@@ -27,7 +27,7 @@ local COOP_CONFIG = 'modules/custom/lua/coop_config.lua'     -- written by the l
 -- this file's own version line on top of upstream's VERSION: hello and the heartbeat say both. It goes up only when this
 -- file changes (to the editor's version of that day, xifedit/own.py), so an editor update alone asks for no restart.
 -- The add-on's SERVER_NEEDED goes up with it.
-local OWN_VERSION = '0.11.2'
+local OWN_VERSION = '0.13.2'
 local FULL_VERSION = VERSION .. '+' .. OWN_VERSION
 
 local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG',
@@ -713,7 +713,7 @@ end
 -- ---------------------------------------------------------------------------------------------- items
 -- The server's Lua can't see an item's stack size, so it comes from the world's own item table (sql/item_basic.sql,
 -- read once): id -> { name, type, stack, flags } (type and flags as the file writes them: '@USABLE_TYPE', '@FLAG_EX | ...').
-local paths = { items = 'sql/item_basic.sql', spells = 'sql/spell_list.sql' }
+local paths = { items = 'sql/item_basic.sql', spells = 'data/spells.yaml', spellTable = 'sql/spell_list.sql', modules = 'modules/' }
 -- getStorageItem(container, slot, equipID): equipID 255 is "the item in that slot of that container"; any other value
 -- is an equipment slot (0 = main hand) and the container and slot are not looked at
 local IN_BAG = 255
@@ -1295,22 +1295,107 @@ function edits.cap(player, cap)
 end
 
 -- ---------------------------------------------------------------------------------------------- spells
--- What each job learns at which level, from the world's own spell table (sql/spell_list.sql, read once). As the
+-- What each job learns at which level, from the world's own spell list (read once): data/spells.yaml with the modules'
+-- patches over it, or sql/spell_list.sql on a server from before that file. As the
 -- desktop editor does it: a spell can be learned when any unlocked job of the character is at its level, it has to
 -- be in the world's era (its content tag; trusts came with Seekers of Adoulin), and the avatars and other spells that
 -- come from a quest or a fight are left out of "learn all".
 local spellTable = nil
 local SPELL_GROUP_TRUST = 8
+local SPELL_GROUPS = { song = 1, black = 2, blue = 3, ninjutsu = 4, summoning = 5, white = 6, geomancy = 7, trust = SPELL_GROUP_TRUST }
 local QUEST_SPELLS = { ifrit = true, titan = true, leviathan = true, garuda = true, shiva = true, ramuh = true,
                        fenrir = true, diabolos = true, alexander = true, odin = true, atomos = true, cait_sith = true,
                        siren = true }
+
+-- One spells.yaml into t (name -> { id, levels, group, tag }). A spell is "  name:" with a field a line below it, or
+-- "  name: { field: value, ... }" in a module's patch, which changes only what it names.
+local function readSpellYaml(path, t)
+    local f = io.open(path, 'r')
+    if not f then
+        return
+    end
+
+    local inside, cur = false, nil
+    for raw in f:lines() do
+        local line = raw:gsub('\r$', ''):gsub('^%s*#.*$', ''):gsub('%s+#.*$', '')
+        if line:match('^%S') then
+            inside, cur = line:match('^spells:%s*$') ~= nil, nil
+        elseif inside and line ~= '' then
+            local name, rest = line:match('^  ([%w_]+):%s*(.*)$')
+            if name then
+                t[name] = t[name] or { name = name, levels = {}, group = 0 }
+                cur, line = t[name], rest
+            end
+
+            if cur then
+                for job, level in (line:match('jobs:%s*(%b{})') or ''):gmatch('(%a+):%s*(%w+)') do
+                    for id, abbr in ipairs(JOBS) do
+                        if abbr:lower() == job then
+                            level = tonumber(level) or 0
+                            cur.levels[id] = level > 0 and level or nil
+                        end
+                    end
+                end
+
+                for key, value in (',' .. line):gmatch('[{,]%s*(%a+):%s*([%w_]+)') do
+                    if key == 'id' then
+                        cur.id = tonumber(value)
+                    elseif key == 'group' then
+                        cur.group = SPELL_GROUPS[value] or 0
+                    elseif key == 'content' then
+                        cur.tag = value ~= 'null' and value ~= 'none' and value:upper() or nil
+                    end
+                end
+            end
+        end
+    end
+
+    f:close()
+end
+
+-- data/spells.yaml, then the spells.yaml of each module folder modules/init.txt loads, in its order
+local function loadSpellYaml()
+    local byName = {}
+    readSpellYaml(paths.spells, byName)
+    if next(byName) == nil then
+        return nil
+    end
+
+    local f = io.open(paths.modules .. 'init.txt', 'r')
+    if f then
+        for raw in f:lines() do
+            local entry = raw:gsub('#.*$', ''):gsub('%s+$', ''):gsub('^%s+', ''):gsub('/$', '')
+            if entry:find('/data', 1, true) then
+                readSpellYaml(paths.modules .. entry .. '/spells.yaml', byName)
+            elseif entry ~= '' and not entry:find('%.%a+$') then
+                readSpellYaml(paths.modules .. entry .. '/data/spells.yaml', byName)
+            end
+        end
+
+        f:close()
+    end
+
+    local t = {}
+    for _, s in pairs(byName) do
+        if s.id then
+            t[s.id] = s
+        end
+    end
+
+    return t
+end
 
 local function loadSpells()
     if spellTable then
         return spellTable
     end
 
-    local f = io.open(paths.spells, 'r')
+    spellTable = loadSpellYaml()
+    if spellTable then
+        return spellTable
+    end
+
+    local f = io.open(paths.spellTable, 'r')
     if not f then
         return nil
     end
@@ -1394,7 +1479,7 @@ local function spellNeeds(s)
 end
 
 local function spellTableMissing()
-    return "The world's spell table (sql/spell_list.sql) can't be read."
+    return "The world's spell list (data/spells.yaml) can't be read."
 end
 
 local function findSpell(word)

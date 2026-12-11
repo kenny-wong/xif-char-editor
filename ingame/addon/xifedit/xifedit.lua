@@ -21,10 +21,10 @@ local ffi = require('ffi');
 
 -- this file's own version line on top of upstream's addon.version; it goes up only when this file changes (to the
 -- editor's version of that day, xifedit/own.py)
-local OWN_VERSION = '0.12.1';
+local OWN_VERSION = '0.13.2';
 local FULL_VERSION = addon.version .. '+' .. OWN_VERSION;
 -- the server half this add-on needs, or a newer one (its OWN_VERSION)
-local SERVER_NEEDED = addon.version .. '+0.11.2';
+local SERVER_NEEDED = addon.version .. '+0.13.2';
 
 ffi.cdef[[
     const wchar_t* GetCommandLineW(void);
@@ -1913,11 +1913,13 @@ local function bagsTab()
 end
 
 -------------------------------------------------------------------------------- spells
--- Every spell of the world's era, from the world's own spell table (server/sql/spell_list.sql, next to this
--- Ashita), named as the game names them. What the character knows comes from the game on this PC.
+-- Every spell of the world's era, from the world's own spell list (next to this Ashita: server/data/spells.yaml with the
+-- modules' patches over it, or server/sql/spell_list.sql on a server from before that file), named as the game names
+-- them. What the character knows comes from the game on this PC.
 local SPELL_GROUPS = { { 6, 'White Magic', '白魔法' }, { 2, 'Black Magic', '黒魔法' }, { 5, 'Summoning', '召喚魔法' },
     { 4, 'Ninjutsu', '忍術' }, { 1, 'Songs', '歌' }, { 3, 'Blue Magic', '青魔法' }, { 7, 'Geomancy', '風水魔法' },
     { 8, 'Trusts', 'フェイス' } };
+local GROUP_IDS = { song = 1, black = 2, blue = 3, ninjutsu = 4, summoning = 5, white = 6, geomancy = 7, trust = 8 };
 local spellCat = { list = nil, tried = false, view = nil, viewKey = nil, viewAt = 0 };
 
 local function prettyName(name)
@@ -1928,39 +1930,116 @@ local function prettyName(name)
     return table.concat(words, ' ');
 end
 
-local function serverFile(name)
+-- a file of the server folder, by its path in there ('data/spells.yaml')
+local function serverFile(path)
     local items = serverItemFile();
-    return items and items:gsub('item_basic%.sql$', name) or nil;
+    return items and (items:gsub('sql[/\\]item_basic%.sql$', '') .. path) or nil;
 end
 
-local function readSpells()
-    if spellCat.tried then return spellCat.list; end
-    spellCat.tried = true;
-    local path = serverFile('spell_list.sql');
-    local f = path and io.open(path, 'r');
+-- One spells.yaml into t (name -> { id, levels, group, tag }). A spell is "  name:" with a field a line below it, or
+-- "  name: { field: value, ... }" in a module's patch, which changes only what it names.
+local function readSpellYaml(path, t)
+    local f = io.open(path, 'r');
+    if not f then
+        return;
+    end
+
+    local inside, cur = false, nil;
+    for raw in f:lines() do
+        local line = raw:gsub('\r$', ''):gsub('^%s*#.*$', ''):gsub('%s+#.*$', '');
+        if line:match('^%S') then
+            inside, cur = line:match('^spells:%s*$') ~= nil, nil;
+        elseif inside and line ~= '' then
+            local name, rest = line:match('^  ([%w_]+):%s*(.*)$');
+            if name then
+                t[name] = t[name] or { name = name, levels = {}, group = 0 };
+                cur, line = t[name], rest;
+            end
+
+            if cur then
+                for job, level in (line:match('jobs:%s*(%b{})') or ''):gmatch('(%a+):%s*(%w+)') do
+                    for id, abbr in ipairs(JOB_NAMES) do
+                        if abbr[1]:lower() == job then
+                            level = tonumber(level) or 0;
+                            cur.levels[id] = level > 0 and level or nil;
+                        end
+                    end
+                end
+
+                for key, value in (',' .. line):gmatch('[{,]%s*(%a+):%s*([%w_]+)') do
+                    if key == 'id' then
+                        cur.id = tonumber(value);
+                    elseif key == 'group' then
+                        cur.group = GROUP_IDS[value] or 0;
+                    elseif key == 'content' then
+                        cur.tag = value ~= 'null' and value ~= 'none' and value:upper() or nil;
+                    end
+                end
+            end
+        end
+    end
+
+    f:close();
+end
+
+-- { id, name, levels, group, tag } of every spell, from whichever list this server has; nil when it has none here
+local function spellRows()
+    if not serverFile('') then return nil; end
+    local byName, rows = {}, {};
+    readSpellYaml(serverFile('data/spells.yaml'), byName);
+    if next(byName) ~= nil then
+        local f = io.open(serverFile('modules/init.txt'), 'r');
+        if f then
+            for raw in f:lines() do
+                local entry = raw:gsub('#.*$', ''):gsub('%s+$', ''):gsub('^%s+', ''):gsub('/$', '');
+                if entry:find('/data', 1, true) then
+                    readSpellYaml(serverFile('modules/' .. entry .. '/spells.yaml'), byName);
+                elseif entry ~= '' and not entry:find('%.%a+$') then
+                    readSpellYaml(serverFile('modules/' .. entry .. '/data/spells.yaml'), byName);
+                end
+            end
+            f:close();
+        end
+        for _, s in pairs(byName) do
+            if s.id then rows[#rows + 1] = s; end
+        end
+        return rows;
+    end
+    local f = io.open(serverFile('sql/spell_list.sql'), 'r');
     if not f then return nil; end
-    local okR, rm = pcall(function() return AshitaCore:GetResourceManager(); end);
-    local list = {};
     for row in f:lines() do
         local id, name, hex, group = row:match("^INSERT INTO `spell_list` VALUES %((%d+),'([^']*)',0x(%x+),(%d+),");
         if id then
-            id = tonumber(id);
             local levels = {};
             for job = 1, #JOB_NAMES do
                 local level = tonumber(hex:sub(2 * job - 1, 2 * job), 16) or 0;
                 if level > 0 then levels[job] = level; end
             end
-            local shown = prettyName(name);
-            if okR and rm ~= nil then
-                local ok, sp = pcall(rm.GetSpellById, rm, id);
-                local n = ok and sp ~= nil and sp.Name and sp.Name[1];
-                if type(n) == 'string' and #n > 1 then shown = n; end
-            end
-            list[#list + 1] = { id = id, name = shown, lower = shown:lower(), raw = name, levels = levels,
-                                group = tonumber(group), tag = row:match(",'(%u+)',[^,]+,[^,]+%);%s*$") };
+            rows[#rows + 1] = { id = tonumber(id), name = name, levels = levels, group = tonumber(group),
+                                tag = row:match(",'(%u+)',[^,]+,[^,]+%);%s*$") };
         end
     end
     f:close();
+    return rows;
+end
+
+local function readSpells()
+    if spellCat.tried then return spellCat.list; end
+    spellCat.tried = true;
+    local rows = spellRows();
+    if not rows then return nil; end
+    local okR, rm = pcall(function() return AshitaCore:GetResourceManager(); end);
+    local list = {};
+    for _, s in ipairs(rows) do
+        local shown = prettyName(s.name);
+        if okR and rm ~= nil then
+            local ok, sp = pcall(rm.GetSpellById, rm, s.id);
+            local n = ok and sp ~= nil and sp.Name and sp.Name[1];
+            if type(n) == 'string' and #n > 1 then shown = n; end
+        end
+        list[#list + 1] = { id = s.id, name = shown, lower = shown:lower(), raw = s.name, levels = s.levels,
+                            group = s.group, tag = s.tag };
+    end
     table.sort(list, function(a, b) return a.name < b.name; end);
     spellCat.list = list;
     return list;
@@ -2108,7 +2187,7 @@ local function spellsTab()
 
     local list = readSpells();
     if list == nil then
-        wrapped("The world's spell table (server/sql/spell_list.sql, next to this Ashita) can't be read here.", C.bad);
+        wrapped("The world's spell list (server/data/spells.yaml, next to this Ashita) can't be read here.", C.bad);
         return;
     end
     if S.eraTags == nil then

@@ -47,6 +47,61 @@ SPELL_SQL = (
     "INSERT INTO `spell_list` VALUES (144,'fire',0x0000000100000000000000000000000000000000000000,2,1,@ELEMENT_FIRE,0,4,@SKILL_ELEMENTAL,7,500,2000,2,252,144,2000,0,10,1.00,0,0,0,200,0,NULL,NULL,0);\n"
     "INSERT INTO `spell_list` VALUES (298,'titan',0x0000000000000000000000000000014C0000000000000,3,0,0,0,1,@SKILL_SUMMONING,15,5000,9000,0,0,298,2000,0,0,1.00,0,0,0,200,0,NULL,NULL,0);\n")
 
+# the same spells as a server with data/spells.yaml writes them, and a module's patch over them
+SPELL_YAML = """meta:
+  enum:
+    - cpp:
+        none:       true
+
+# Times are in seconds.
+
+spells:
+  cure:
+    id:                  1
+    group:               white
+    jobs:                {whm: 1, rdm: 3, pld: 5, sch: 5}
+    targets:             [self, player_party]
+
+  stone_ii:
+    id:                  160   # a comment
+    group:               black
+    jobs:                {blm: 26, rdm: 35}
+
+  venom_shell:
+    id:                  513
+    group:               blue
+    jobs:                {blu: 42}
+    content:             toau
+
+  fire:
+    id:       144
+    group:    black
+    jobs:     {blm: 1}
+
+  titan:
+    id:       298
+    group:    summoning
+    jobs:     {smn: 1}
+"""
+SPELL_PATCH = """# Spells as they were before an update.
+spells:
+  # Cure: WHM 2 again, not for PLD
+  cure: {jobs: {whm: 2, pld: null}, mp_cost: 9}
+  stone_ii: {cast_time: 3.25}
+"""
+
+
+def write_spell_yaml(server):
+    """A server folder's data/spells.yaml, and a module modules/init.txt loads that patches it (and one it doesn't)."""
+    for folder, text in (("data", SPELL_YAML), ("modules/era/data/old", SPELL_PATCH),
+                         ("modules/era/data/off", SPELL_PATCH.replace("whm: 2", "whm: 70"))):
+        os.makedirs(os.path.join(server, folder), exist_ok=True)
+        with open(os.path.join(server, folder, "spells.yaml"), "w", encoding="utf-8") as f:
+            f.write(text)
+    with open(os.path.join(server, "modules", "init.txt"), "w", encoding="utf-8") as f:
+        f.write("# modules\nera/lua\nera/data/old\n# era/data/off\ncustom/lua/thing.lua\n")
+
+
 QUESTS_LUA = """xi.quest.area =
 {
     [xi.quest.area[xi.questLog.SANDORIA]] =
@@ -288,7 +343,8 @@ class ServerModuleTests(unittest.TestCase):
         self.spells = tempfile.NamedTemporaryFile("w", suffix=".sql", delete=False, encoding="utf-8")
         self.spells.write(SPELL_SQL)
         self.spells.close()
-        self.module.paths["spells"] = self.spells.name
+        self.module.paths["spells"] = self.spells.name + ".none"       # a server from before data/spells.yaml
+        self.module.paths["spellTable"] = self.spells.name
         self.items = tempfile.NamedTemporaryFile("w", suffix=".sql", delete=False, encoding="utf-8")
         self.items.write(ITEM_SQL)
         self.items.close()
@@ -619,6 +675,21 @@ class ServerModuleTests(unittest.TestCase):
         self.assertTrue(self.run_cmd("spell 513", player=p)[0].startswith("xifedit:error|Spell 513 doesn't exist in this world's era"))
         self.assertEqual(self.run_cmd("forget 160", player=p)[0], "xifedit:done|Spell Stone II forgotten.")
         self.assertIsNone(p.spells[160])
+
+    def test_spells_from_the_yaml_file_with_a_modules_patch(self):
+        import shutil
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        write_spell_yaml(root)
+        self.module.paths["spells"] = os.path.join(root, "data", "spells.yaml")
+        self.module.paths["modules"] = os.path.join(root, "modules") + os.sep
+        self.module.paths["spellTable"] = self.spells.name + ".none"
+        p = self.player()
+        self.assertEqual(self.run_cmd("spell 160", player=p)[0], "xifedit:done|Spell Stone II learned.")
+        said = self.run_cmd("spell 1 force", player=self.player())
+        self.assertTrue(said[0].startswith("xifedit:done|Spell Cure learned."), said[0])
+        said = self.run_cmd("spell 513", player=p)
+        self.assertIn("doesn't exist in this world's era", said[0])
 
     def test_learn_every_spell_the_levels_allow(self):
         p = self.player()
@@ -1227,6 +1298,24 @@ class AddonTests(unittest.TestCase):
         finally:
             import shutil
             shutil.rmtree(root, ignore_errors=True)
+
+    def test_spells_tab_reads_the_yaml_file_with_a_modules_patch(self):
+        import shutil
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, "server", "sql"))
+        os.makedirs(os.path.join(root, "Ashita"))
+        with open(os.path.join(root, "server", "sql", "item_basic.sql"), "w", encoding="utf-8") as f:
+            f.write(ITEM_SQL)
+        write_spell_yaml(os.path.join(root, "server"))
+        lua = self.window(os.path.join(root, "Ashita") + os.sep)
+        lua.execute("known[1] = true; hear({ 'eras|ROTZ,COP' }); state(); frame({ 'Spells' }); frame()")
+        drawn = list(lua.globals().drawn.values())
+        self.assertIn("Stone II", drawn)
+        self.assertNotIn("Venom Shell", drawn)
+        self.assertIn("WHM 2  RDM 3  SCH 5", drawn)                    # the patch: WHM 2, and no PLD
+        lua.execute("frame({ 'Learn##xifedit_sp160' }); frame()")
+        self.assertIn("1. Learn Stone II", list(lua.globals().drawn.values()))
 
     def test_skills_tab_skills_crafts_and_weapon_skills(self):
         lua = self.window()

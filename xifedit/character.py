@@ -40,11 +40,9 @@ class Catalog:
     def __init__(self, conn, rules):
         self.rules = rules
         cur = conn.cursor()
-        cur.execute("SELECT spellid, name, jobs, content_tag, `group` FROM spell_list")
         self.spells = {}
-        for sid, name, jobs, tag, group in cur.fetchall():
-            jobs = bytes(jobs or b"")
-            levels = {j + 1: jobs[j] for j in range(min(len(jobs), len(R.JOBS))) if jobs[j] and rules.job_in_era(j + 1)}
+        for sid, name, levels, tag, group in rules.spell_rows() or self._spell_table(cur):
+            levels = {j: level for j, level in levels.items() if rules.job_in_era(j)}
             # Trusts (spell group 8) carry no content tag but came with Seekers of Adoulin
             era_ok = rules.spell_in_era(tag) and (int(group or 0) != R.SPELL_GROUP_TRUST or rules.eras.get("SOA"))
             if levels and era_ok:
@@ -52,6 +50,13 @@ class Catalog:
         cur.execute("SELECT itemId, maxCharges FROM item_usable WHERE maxCharges > 0")
         self.charges = {int(i): int(c) for i, c in cur.fetchall()}
         conn.rollback()
+
+    @staticmethod
+    def _spell_table(cur):
+        """The spell_list table, where servers kept the spells before data/spells.yaml, as Rules.spell_rows gives them."""
+        cur.execute("SELECT spellid, name, jobs, content_tag, `group` FROM spell_list")
+        return [(sid, name, {j + 1: level for j, level in enumerate(bytes(jobs or b"")[:len(R.JOBS)]) if level}, tag, group)
+                for sid, name, jobs, tag, group in cur.fetchall()]
 
     def item(self, conn, itemid):
         cur = conn.cursor()
