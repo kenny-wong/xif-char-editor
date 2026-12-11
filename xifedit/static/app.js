@@ -1888,7 +1888,7 @@ const TABS = {
           ${ui.itemBag === "delivery" ? `<label>from <input id="itemSender" maxlength="15" style="width:120px" value="${esc(ui.sender || "Moogle")}"></label>` : ""}</div>
           <div class="row">
             <label>Job <select id="ibJob"><option value="0">Any</option>${c.jobs.map((j) => `<option value="${j.id}" ${f.job === j.id ? "selected" : ""}>${esc(j.short || j.abbr)}</option>`).join("")}</select></label>
-            <label>Up to level <input id="ibLvl" type="number" min="0" max="99" value="${f.max_level}"></label>
+            <label>Up to level <input id="ibLvl" type="number" min="0" max="${c.max_level}" value="${f.max_level}"></label>
             <button id="ibMine">My job &amp; level</button><button id="ibClear" class="ghost">Clear filters</button></div>
           <div class="row">
             <label><input type="checkbox" id="ibRare" ${f.hide_rare ? "checked" : ""}> Hide Rare</label>
@@ -1946,7 +1946,7 @@ const TABS = {
       };
       const set = (k, v) => { f[k] = v; browseItems(); };
       $("#ibJob", p).onchange = (e) => set("job", +e.target.value);
-      $("#ibLvl", p).onchange = (e) => set("max_level", Math.max(0, Math.min(99, parseInt(e.target.value, 10) || 0)));
+      $("#ibLvl", p).onchange = (e) => set("max_level", Math.max(0, Math.min(S.catalog.max_level, parseInt(e.target.value, 10) || 0)));
       $("#ibRare", p).onchange = (e) => set("hide_rare", e.target.checked);
       $("#ibEx", p).onchange = (e) => set("hide_ex", e.target.checked);
       $("#ibGive", p).onchange = (e) => set("giveable", e.target.checked);

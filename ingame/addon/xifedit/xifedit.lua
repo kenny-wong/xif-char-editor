@@ -11,7 +11,7 @@ hosting co-op, it answers nothing but a refusal.
 ]]
 addon.name    = 'xifedit';
 addon.author  = 'NaturalGhast';
-addon.version = '2.0.8';
+addon.version = '2.0.9';
 addon.desc    = 'XI Forever Character Editor in the game: for your own offline world on this PC only.';
 addon.link    = 'https://github.com/NaturalGhast/xif-char-editor';
 
@@ -1815,7 +1815,7 @@ local function itemsTab()
     imgui.PushItemWidth(lvlW);
     imgui.InputInt('##xifedit_maxlvl', f.maxLvl, 1, 10);
     imgui.PopItemWidth();
-    f.maxLvl[1] = math.max(0, math.min(99, f.maxLvl[1]));
+    f.maxLvl[1] = math.max(0, math.min(r.maxLevel or 99, f.maxLvl[1]));
     local mineL = 'My job & level';
     flow(buttonW(mineL));
     if button(mineL) then
