@@ -14,7 +14,7 @@ It only edits characters in a database on your own PC. It can't be used on chara
 
 It also comes as a window **inside the game**: an Ashita add-on that edits your character while you play. The app installs it with one button: see [In the game](#in-the-game).
 
-**This copy:** v2.0.9 by NaturalGhast + v0.13.2 by Kenny Wong. See [Kenny Wong's changes](#kenny-wongs-changes).
+**This copy:** v2.0.9 by NaturalGhast + v0.13.3 by Kenny Wong. See [Kenny Wong's changes](#kenny-wongs-changes).
 
 ![The editor: the Jobs tab, and the pending changes with the steps each one adds](docs/screenshot.png)
 
@@ -67,7 +67,11 @@ To undo, restore a backup from the **Backups** tab, or from the launcher's Co-op
 
 ## Kenny Wong's changes
 
-This copy is NaturalGhast's editor plus Kenny Wong's own changes, shown as **v2.0.9 by NaturalGhast + v0.13.2 by Kenny Wong** (on the page, in the window title and in the in-game window). Upstream's version stays as upstream writes it; the own changes count on their own line, 0.x.y, kept in `xifedit/own.py`. The server module and the add-on have a version each (`OWN_VERSION` in their file), which goes up only when that file changes. They were numbered 2.1.0 to 2.10.0 before, so 2.N.x then is 0.N.x now. Upstream's releases come in by merging them with git: the update bar never installs upstream's download over this copy.
+This copy is NaturalGhast's editor plus Kenny Wong's own changes, shown as **v2.0.9 by NaturalGhast + v0.13.3 by Kenny Wong** (on the page, in the window title and in the in-game window). Upstream's version stays as upstream writes it; the own changes count on their own line, 0.x.y, kept in `xifedit/own.py`. The server module and the add-on have a version each (`OWN_VERSION` in their file), which goes up only when that file changes. They were numbered 2.1.0 to 2.10.0 before, so 2.N.x then is 0.N.x now. Upstream's releases come in by merging them with git: the update bar never installs upstream's download over this copy.
+
+**v0.13.3**
+- **A STOP and PLAY in the launcher brings in a newer server module.** While the editor is open, it looks every 2 seconds whether the map server is stopped, and if the world's copy of the server module is older than the editor's, it puts the new one in. Before, only the editor's **Restart map server** button did, so a restart from the launcher loaded the old module again and the editor kept asking.
+- **Restart map server no longer touches the world while you play.** When it answers "quit the game first" (or no launcher answers), it now leaves the server's files alone. Before, it copied the new module into the running map server, which re-runs a module whose file changes.
 
 **v0.13.2**
 - **Works with a server that keeps its spells in `data/spells.yaml`.** Newer servers moved the spell list out of `sql/spell_list.sql` and the database. The editor, the server module and the add-on now read the new file, with the changes the world's era modules make to it (Reraise at WHM 33, for example). On an older server they read the old table as before.

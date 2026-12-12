@@ -224,6 +224,7 @@ def main(argv=None):
         httpd.shutdown()                        # serve_forever returns in the main thread, which starts the new copy
     service.restart_hook = restart_now
     service.start_tracking()                    # when items come into the bags (itemtimes)
+    service.start_watching()                    # the in-game halves put into the world while it is stopped
     print(f"XI Forever character editor: {url}  (database port {service.db.port}; Ctrl+C to quit)")
     if not args.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()

@@ -123,6 +123,18 @@ class Install:
         if autoload:
             self.set_autoload(True)
 
+    def refresh(self, map_running):
+        """Puts this editor's halves into the world when they are installed there, one is older than the one it ships,
+        and the map server is stopped. Never while it runs: it re-runs a module whose file changes, on top of the copy it
+        loaded. The add-on's autoload line stays as it was. True when it copied them."""
+        if map_running:
+            return False
+        st = self.status()
+        if not st["kit_ok"] or not st["installed"]["server"] or st["current"]:
+            return False
+        self.install(autoload=bool(st["autoload"]))
+        return True
+
     def uninstall(self):
         self._check()
         self.set_autoload(False)

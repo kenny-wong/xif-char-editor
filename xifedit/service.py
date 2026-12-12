@@ -23,6 +23,7 @@ CRAFT_COLUMNS = (("Wood", 49), ("Smith", 50), ("Gold", 51), ("Cloth", 52), ("Lea
 INGREDIENTS = ", ".join(f"r.Ingredient{n}" for n in range(1, 9))
 RACE_BITS = 0x01FE                         # bit n = race n (rules.RACES): every race
 TRACK_EVERY = 60                           # seconds between looks at the players' bags (itemtimes)
+WATCH_EVERY = 2                            # seconds between looks at whether the map server is stopped (start_watching)
 
 
 def system_lang():
@@ -50,6 +51,7 @@ class Service:
         self.times = itemtimes.ItemTimes(itemtimes.path_for(kit))         # when items came into the bags
         self.autodrop = autodrop.AutoDrop(self.addon.ashita)              # items the in-game add-on throws away
         self._tracking = None
+        self._watching = None
         self.restart_hook = None              # set by server.main: starts the editor again on its files on disk
 
     # -- when items came into the bags (itemtimes): a look once a minute while the editor runs --
@@ -111,31 +113,71 @@ class Service:
         return {"editor": editor, "world": world}
 
     def restart_world(self):
-        """Puts this editor's server half into the world (when the one there is older) and asks the launcher to restart
-        the map server so it loads it. Returns {"ok", "message", "installed"}."""
+        """Asks the launcher to restart the map server so it loads this editor's server half, putting that half into the
+        world first when the one there is older. The file is copied only while the map server is stopped or just before
+        the launcher restarts it: never when the answer is "not now" (it re-runs a module whose file changes).
+        Returns {"ok", "message", "installed"}."""
         with self.lock:
             st = self.restarts()["world"]
-            installed = False
-            if st["installed"] and own.older(st["installed"], st["bundled"]):
-                self.addon.install(autoload=bool(self.addon.status(st["map_running"]).get("autoload")))
-                installed = True
             if not st["map_running"]:
+                installed = self.addon.refresh(False)
                 return {"ok": True, "installed": installed,
                         "message": "The world is stopped: it loads the new server half at the next PLAY."}
             state = st["launcher"]
             if state is None:
-                return {"ok": False, "installed": installed, "message": (
-                    "No launcher takes requests right now (is it open?). STOP and PLAY the world in the launcher instead.")}
+                return {"ok": False, "installed": False, "message": (
+                    "No launcher takes requests right now (is it open?). STOP and PLAY the world in the launcher instead: "
+                    "this editor puts the new server half in while the world is stopped.")}
             if state == "running":
-                return {"ok": False, "installed": installed, "message": (
+                return {"ok": False, "installed": False, "message": (
                     "You're in the game: restarting the map server would throw you out. Quit the game (the map server "
-                    "stays up) and press Restart again, or STOP and PLAY in the launcher.")}
+                    "stays up) and press Restart again, or STOP and PLAY in the launcher (this editor puts the new "
+                    "server half in while the world is stopped).")}
+            installed = bool(st["installed"]) and own.older(st["installed"], st["bundled"])
+            if installed:
+                self.addon.install(autoload=bool(self.addon.status(True).get("autoload")))
             ok, message = restarts.ask_launcher(self.db.kit, "restart")
             if ok is None:
                 message = "The launcher didn't answer. Look at its window, or STOP and PLAY there."
             elif ok:
                 message = "The launcher is restarting the map server. It takes a minute or so."
             return {"ok": bool(ok), "installed": installed, "message": message}
+
+    # -- the world's copy of the server half, brought up to date whenever the world is stopped --
+    def start_watching(self, every=WATCH_EVERY):
+        """Looks every few seconds whether the map server is stopped, and if so puts this editor's in-game halves into
+        the world when the copy there is older (Install.refresh). So a STOP and PLAY in the launcher brings the new
+        server half in, not only the Restart button. The launcher's own restart stops and starts the map server at
+        once, too fast to see: for that one the Restart button copies the file just before asking."""
+        if self._watching is not None:
+            return
+        stop = self._watching = threading.Event()
+
+        def loop():
+            while not stop.is_set():
+                try:
+                    self.refresh_world()
+                except Exception as e:            # (a file in use...): the next look tries again
+                    print("in-game files:", e)
+                stop.wait(every)
+        threading.Thread(target=loop, name="ingame-refresh", daemon=True).start()
+
+    def stop_watching(self):
+        if self._watching is not None:
+            self._watching.set()
+            self._watching = None
+
+    def refresh_world(self, running=map_server_running):
+        """One look (start_watching): True when it copied the in-game halves into the stopped world. Most looks end
+        before the lock (the world runs, or its copy is current), so edits never wait on them; the map server is asked
+        again under the lock, just before the copy."""
+        if running() or self.addon.status()["current"]:
+            return False
+        with self.lock:
+            if self.addon.refresh(running()):
+                print("The map server is stopped: put this editor's in-game halves into the world.")
+                return True
+        return False
 
     def restart_editor(self):
         """Starts the editor again on its files as they are on disk (server.main does it, through restart_hook)."""

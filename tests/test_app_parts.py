@@ -223,6 +223,64 @@ class InstallTests(unittest.TestCase):
             st = self.inst.status()
             self.assertEqual((st["needs"], st["current"]), ({"server": needs, "addon": False}, not needs), own_version)
 
+    def _make_older(self):
+        server = os.path.join(self.kit, r"server\modules\custom\late\xifedit.lua")
+        text = re.sub(r"(?m)^local OWN_VERSION = '[^']+'", "local OWN_VERSION = '0.0.1'", self.read(server))
+        with open(server, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return server
+
+    def test_refresh_only_while_the_map_server_is_stopped(self):
+        self.assertFalse(self.inst.refresh(False), "never installed: nothing is put in by itself")
+        self.assertIsNone(self.inst.status()["installed"]["server"])
+        self.inst.install(autoload=False)
+        self.assertFalse(self.inst.refresh(False), "the world's copy is current")
+        server = self._make_older()
+        self.assertFalse(self.inst.refresh(True), "the map server runs: the file is left alone")
+        self.assertIn("local OWN_VERSION = '0.0.1'", self.read(server))
+        self.assertTrue(self.inst.refresh(False))
+        self.assertTrue(self.inst.status()["current"])
+        self.assertFalse(self.inst.status()["autoload"], "the autoload line stays as it was")
+
+    def test_restart_button_and_watcher(self):
+        from xifedit import service as S
+        import threading
+        svc = S.Service.__new__(S.Service)
+        svc.addon, svc.lock, svc.restart_hook = self.inst, threading.Lock(), None
+        svc.db = type("Db", (), {"kit": self.kit})()
+        asked = []
+        state = {"map": True, "launcher": "running"}
+        real = (S.map_server_running, S.restarts.launcher_alive, S.restarts.ask_launcher)
+        S.map_server_running = lambda: state["map"]
+        S.restarts.launcher_alive = lambda kit: state["launcher"]
+        S.restarts.ask_launcher = lambda kit, action: asked.append(action) or (True, "")
+        svc.live = type("Live", (), {"alive": lambda self: "2.0.8+0.11.2"})()
+
+        def put_back():
+            S.map_server_running, S.restarts.launcher_alive, S.restarts.ask_launcher = real
+        self.addCleanup(put_back)
+        self.inst.install()
+        server = self._make_older()
+
+        r = svc.restart_world()                       # in the game: refused, and the file is left alone
+        self.assertFalse(r["ok"] or r["installed"])
+        self.assertIn("local OWN_VERSION = '0.0.1'", self.read(server))
+        state["launcher"] = None                      # no launcher: refused too
+        self.assertFalse(svc.restart_world()["installed"])
+        self.assertEqual(asked, [])
+        self.assertFalse(svc.refresh_world(lambda: True), "the watcher leaves a running world alone")
+
+        self.assertTrue(svc.refresh_world(lambda: False), "STOP in the launcher: the watcher puts the new half in")
+        self.assertTrue(self.inst.status()["current"])
+        self.assertFalse(svc.refresh_world(lambda: False), "and only once")
+
+        self._make_older()                            # nobody in the game: copied just before the launcher restarts it
+        state["launcher"] = "kept"
+        r = svc.restart_world()
+        self.assertTrue(r["ok"] and r["installed"])
+        self.assertEqual(asked, ["restart"])
+        self.assertTrue(self.inst.status()["current"])
+
     def test_install_without_autoload_and_toggle(self):
         self.inst.install(autoload=False)
         self.assertFalse(self.inst.status()["autoload"])

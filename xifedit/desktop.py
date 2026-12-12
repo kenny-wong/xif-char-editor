@@ -146,6 +146,7 @@ class App:
         self.service, self.kit = service, kit
         self.httpd, self.url = make_server(service, 0, self.updater)
         service.start_tracking()                # when items come into the bags (itemtimes)
+        service.start_watching()                # the in-game halves put into the world while it is stopped
         threading.Thread(target=self.httpd.serve_forever, name="editor-server", daemon=True).start()
         return None
 
@@ -156,6 +157,7 @@ class App:
             self.httpd = None
         if self.service:
             self.service.stop_tracking()
+            self.service.stop_watching()
             try:
                 self.service.db.stop_if_started()
             except Exception:
