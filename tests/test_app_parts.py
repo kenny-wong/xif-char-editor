@@ -292,21 +292,20 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.kit, "Ashita", "addons", "xifedit")))
 
 
-class LevelCapFilterTests(unittest.TestCase):
-    """The Item Browser's Up-to-level filter clamps to the world's level cap, not a hard-coded 99."""
+class LevelFilterTests(unittest.TestCase):
+    """The Item Browser's Up-to-level filter goes to 99 whatever the world's level cap (2.0.9's cap was taken back:
+    players browse gear above the cap too; giving it is still refused)."""
 
-    def test_desktop_app_clamps_to_catalog_max_level(self):
+    def test_desktop_app_filter_goes_to_99(self):
         with open(os.path.join(HERE, "..", "xifedit", "static", "app.js"), encoding="utf-8") as handle:
             js = handle.read()
-        self.assertIn('max="${c.max_level}"', js)
-        self.assertIn("Math.min(S.catalog.max_level, parseInt(e.target.value, 10) || 0)", js)
-        self.assertNotIn("Math.min(99, parseInt(e.target.value", js)
+        self.assertIn('id="ibLvl" type="number" min="0" max="99"', js)
+        self.assertIn("Math.min(99, parseInt(e.target.value, 10) || 0)", js)
 
-    def test_ingame_addon_clamps_to_server_max_level(self):
+    def test_ingame_addon_filter_goes_to_99(self):
         with open(os.path.join(HERE, "..", "ingame", "addon", "xifedit", "xifedit.lua"), encoding="utf-8") as handle:
             lua = handle.read()
-        self.assertIn("math.min(r.maxLevel or 99, f.maxLvl[1])", lua)
-        self.assertNotIn("math.min(99, f.maxLvl[1])", lua)
+        self.assertIn("math.min(99, f.maxLvl[1])", lua)
 
 
 if __name__ == "__main__":

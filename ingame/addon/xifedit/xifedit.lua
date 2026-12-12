@@ -1815,7 +1815,7 @@ local function itemsTab()
     imgui.PushItemWidth(lvlW);
     imgui.InputInt('##xifedit_maxlvl', f.maxLvl, 1, 10);
     imgui.PopItemWidth();
-    f.maxLvl[1] = math.max(0, math.min(r.maxLevel or 99, f.maxLvl[1]));
+    f.maxLvl[1] = math.max(0, math.min(99, f.maxLvl[1]));
     local mineL = 'My job & level';
     flow(buttonW(mineL));
     if button(mineL) then
@@ -1956,6 +1956,11 @@ local function readSpellYaml(path, t)
                 cur, line = t[name], rest;
             end
 
+            -- (upstream 84ba1de) a spell whose id is marked "# Capture needed" was commented out of spell_list.sql
+            if cur and raw:match('^%s+id:%s*%d+%s*#%s*Capture needed') then
+                cur.uncaptured = true;
+            end
+
             if cur then
                 for job, level in (line:match('jobs:%s*(%b{})') or ''):gmatch('(%a+):%s*(%w+)') do
                     for id, abbr in ipairs(JOB_NAMES) do
@@ -2001,7 +2006,7 @@ local function spellRows()
             f:close();
         end
         for _, s in pairs(byName) do
-            if s.id then rows[#rows + 1] = s; end
+            if s.id and not s.uncaptured then rows[#rows + 1] = s; end
         end
         return rows;
     end
@@ -2187,7 +2192,7 @@ local function spellsTab()
 
     local list = readSpells();
     if list == nil then
-        wrapped("The world's spell list (server/data/spells.yaml, next to this Ashita) can't be read here.", C.bad);
+        wrapped("The world's spells (server/data/spells.yaml or server/sql/spell_list.sql, next to this Ashita) can't be read here.", C.bad);
         return;
     end
     if S.eraTags == nil then
@@ -3096,6 +3101,7 @@ local POINTS = {
     { 'periqia_assault_point', 'Periqia assault points', 'TOAU' },
     { 'ilrusi_assault_point', 'Ilrusi assault points', 'TOAU' },
     { 'nyzul_isle_assault_point', 'Nyzul Isle assault points', 'TOAU' }, { 'zeni_point', 'Zeni', 'TOAU' },
+    { 'therion_ichor', 'Therion Ichor', 'TOAU' },
     { 'guild_fishing', 'Fishing guild points', 'BASE' }, { 'guild_woodworking', 'Woodworking guild points', 'BASE' },
     { 'guild_smithing', 'Smithing guild points', 'BASE' }, { 'guild_goldsmithing', 'Goldsmithing guild points', 'BASE' },
     { 'guild_weaving', 'Clothcraft guild points', 'BASE' }, { 'guild_leathercraft', 'Leathercraft guild points', 'BASE' },
@@ -3109,7 +3115,7 @@ J.POINTS_JA = {
     leujaoam_assault_point = 'ルジャワン霊窟のアサルト戦績', mamool_assault_point = 'マムージャ兵訓練所のアサルト戦績',
     lebros_assault_point = 'レベロス風穴のアサルト戦績', periqia_assault_point = 'ペリキアのアサルト戦績',
     ilrusi_assault_point = 'イルルシ環礁のアサルト戦績', nyzul_isle_assault_point = 'ナイズル島のアサルト戦績',
-    zeni_point = 'ゼニ', guild_fishing = '釣りギルドポイント', guild_woodworking = '木工ギルドポイント',
+    zeni_point = 'ゼニ', therion_ichor = 'Therion Ichor', guild_fishing = '釣りギルドポイント', guild_woodworking = '木工ギルドポイント',
     guild_smithing = '鍛冶ギルドポイント', guild_goldsmithing = '彫金ギルドポイント', guild_weaving = '裁縫ギルドポイント',
     guild_leathercraft = '革細工ギルドポイント', guild_bonecraft = '骨細工ギルドポイント', guild_alchemy = '錬金術ギルドポイント',
     guild_cooking = '調理ギルドポイント',

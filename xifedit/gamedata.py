@@ -229,10 +229,33 @@ def cop_end(scripts):
 
 
 # ----------------------------------------------------------------- merits (a small YAML reader for merits.yaml)
+def _flow_items(inner):
+    """The comma-separated parts of a flow list or mapping, keeping nested [..] and {..} whole."""
+    parts, depth, start = [], 0, 0
+    for i, ch in enumerate(inner):
+        if ch in "[{":
+            depth += 1
+        elif ch in "]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(inner[start:i])
+            start = i + 1
+    parts.append(inner[start:])
+    return [p for p in parts if p.strip()]
+
+
 def _yaml_value(v):
     v = v.strip()
     if v.startswith("[") and v.endswith("]"):
-        return [_yaml_value(x) for x in v[1:-1].split(",") if x.strip()]
+        return [_yaml_value(x) for x in _flow_items(v[1:-1])]
+    if v.startswith("{") and v.endswith("}"):          # {whm: 1, rdm: 3}, as spells.yaml writes a spell's jobs
+        out = {}
+        for item in _flow_items(v[1:-1]):
+            key, _, val = item.partition(":")
+            out[key.strip()] = _yaml_value(val)
+        return out
+    if v in ("null", "~"):
+        return None
     if re.fullmatch(r"0x[0-9A-Fa-f]+", v):
         return int(v, 16)
     if re.fullmatch(r"-?\d+", v):
@@ -268,7 +291,9 @@ def yaml_tree(text):
 
 def deep_merge(base, patch):
     for k, v in patch.items():
-        if isinstance(v, dict) and isinstance(base.get(k), dict):
+        if v is None:                                    # a module's "pld: null" takes the key out
+            base.pop(k, None)
+        elif isinstance(v, dict) and isinstance(base.get(k), dict):
             deep_merge(base[k], v)
         else:
             base[k] = v
@@ -324,6 +349,8 @@ def spells(paths, jobs):
             if m:
                 cur = found.setdefault(m.group(1), {"id": None, "levels": {}, "tag": None, "group": 0})
                 line = m.group(2)
+            if cur is not None and re.match(r"^\s+id:\s*\d+\s*#\s*Capture needed", raw):
+                cur["uncaptured"] = True     # (upstream 84ba1de) commented out of the old spell_list.sql
             if cur is None:
                 continue
             block = re.search(r"\bjobs:\s*\{(.*?)\}", line)
@@ -339,7 +366,8 @@ def spells(paths, jobs):
                     cur["group"] = SPELL_GROUPS.get(value, 0)
                 else:
                     cur["tag"] = None if value in ("null", "none") else value.upper()
-    return [(s["id"], name, s["levels"], s["tag"], s["group"]) for name, s in found.items() if s["id"] is not None]
+    return [(s["id"], name, s["levels"], s["tag"], s["group"]) for name, s in found.items()
+            if s["id"] is not None and not s.get("uncaptured")]
 
 
 # ----------------------------------------------------------------- key item categories

@@ -138,13 +138,13 @@ POINTS_JA = {
     "leujaoam_assault_point": "ルジャワン霊窟のアサルト戦績", "mamool_assault_point": "マムージャ兵訓練所のアサルト戦績",
     "lebros_assault_point": "レベロス風穴のアサルト戦績", "periqia_assault_point": "ペリキアのアサルト戦績",
     "ilrusi_assault_point": "イルルシ環礁のアサルト戦績", "nyzul_isle_assault_point": "ナイズル島のアサルト戦績",
-    "zeni_point": "ゼニ",
+    "zeni_point": "ゼニ", "therion_ichor": "Therion Ichor",   # (no Japanese name known yet)
     "guild_fishing": "釣りギルドポイント", "guild_woodworking": "木工ギルドポイント", "guild_smithing": "鍛冶ギルドポイント",
     "guild_goldsmithing": "彫金ギルドポイント", "guild_weaving": "裁縫ギルドポイント",
     "guild_leathercraft": "革細工ギルドポイント", "guild_bonecraft": "骨細工ギルドポイント",
     "guild_alchemy": "錬金術ギルドポイント", "guild_cooking": "調理ギルドポイント",
 }
-POINT_GROUPS_JA = {"Conquest": "コンクェスト", "Aht Urhgan": "アトルガン", "Guild points": "ギルドポイント"}
+POINT_GROUPS_JA = {"Conquest": "コンクェスト", "Aht Urhgan": "アトルガン", "Einherjar": "アインヘリヤル", "Guild points": "ギルドポイント"}
 # places the client's term tables don't have (zones and regions come from the client: place())
 PLACES_JA = {"Azouph Isle": "アズーフ島", "Dvucca Isle": "ドゥブッカ島"}
 # the key item categories (gamedata.KI_PATTERNS / FOLDER_CATEGORY)

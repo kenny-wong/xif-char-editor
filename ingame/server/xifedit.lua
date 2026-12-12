@@ -746,7 +746,13 @@ local function hasFlag(item, flag)
     return (item.flags .. ' '):find('@' .. flag .. '[^%w_]') ~= nil
 end
 
-local function itemLevel(id)
+-- Only weapons and armor have a level: the server answers getReqLvl() for other items too (Echo Drops came back as
+-- level 99), so a medicine or a crystal is never "gear above the level cap". As the desktop editor (item_equipment).
+local function itemLevel(id, item)
+    if item and item.type ~= '@WEAPON_TYPE' and item.type ~= '@EQUIPMENT_TYPE' then
+        return 0
+    end
+
     local ok, level = pcall(function()
         local item = GetItemByID(id)
         return item and item:getReqLvl() or 0
@@ -847,7 +853,7 @@ function edits.give(player, id, qty, bag)
         return nil, 'Linkshells are made in the game.'
     end
 
-    local level = itemLevel(id)
+    local level = itemLevel(id, item)
     if level > maxLevel() then
         return nil, shown .. ' is level ' .. level .. " gear, above this world's level cap (" .. maxLevel() .. ').'
     end
@@ -1100,7 +1106,7 @@ function edits.deliver(player, id, qty, from)
         return nil, shown .. " can't be sent: linkshells are made in the game."
     end
 
-    local level = itemLevel(id)
+    local level = itemLevel(id, item)
     if level > maxLevel() then
         return nil, shown .. " can't be sent: it is level " .. level .. " gear, above this world's level cap (" ..
             maxLevel() .. ').'
@@ -1327,6 +1333,11 @@ local function readSpellYaml(path, t)
                 cur, line = t[name], rest
             end
 
+            -- (upstream 84ba1de) a spell whose id is marked "# Capture needed" was commented out of spell_list.sql
+            if cur and raw:match('^%s+id:%s*%d+%s*#%s*Capture needed') then
+                cur.uncaptured = true
+            end
+
             if cur then
                 for job, level in (line:match('jobs:%s*(%b{})') or ''):gmatch('(%a+):%s*(%w+)') do
                     for id, abbr in ipairs(JOBS) do
@@ -1377,7 +1388,7 @@ local function loadSpellYaml()
 
     local t = {}
     for _, s in pairs(byName) do
-        if s.id then
+        if s.id and not s.uncaptured then
             t[s.id] = s
         end
     end
@@ -2804,6 +2815,7 @@ local POINTS = {
     { 'ilrusi_assault_point', 'Ilrusi assault points', 'TOAU', 'イルルシ環礁のアサルト戦績' },
     { 'nyzul_isle_assault_point', 'Nyzul Isle assault points', 'TOAU', 'ナイズル島のアサルト戦績' },
     { 'zeni_point', 'Zeni', 'TOAU', 'ゼニ' },
+    { 'therion_ichor', 'Therion Ichor', 'TOAU', 'Therion Ichor' },
     { 'guild_fishing', 'Fishing guild points', 'BASE', '釣りギルドポイント' },
     { 'guild_woodworking', 'Woodworking guild points', 'BASE', '木工ギルドポイント' },
     { 'guild_smithing', 'Smithing guild points', 'BASE', '鍛冶ギルドポイント' },

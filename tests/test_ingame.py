@@ -34,7 +34,8 @@ ITEM_SQL = """INSERT INTO `item_basic` VALUES (513,0,'linkshell','linkshell','x'
 INSERT INTO `item_basic` VALUES (4096,0,'fire_crystal','fire_crystal','x',@USABLE_TYPE,12,@FLAG_MYSTERY_BOX | @FLAG_CANUSE,@CRYSTALS,15);
 INSERT INTO `item_basic` VALUES (4112,0,'potion','potion','x',@USABLE_TYPE,12,@FLAG_CANUSE,@MEDICINES,30);
 INSERT INTO `item_basic` VALUES (9091,0,'broken_lu_shangs_fishing_rod_+1','b._lu._rod_+1','x',@GENERAL_TYPE,1,@FLAG_NOSALE | @FLAG_EX | @FLAG_RARE,@NONE,0);
-INSERT INTO `item_basic` VALUES (12345,0,'big_helm','big_helm','x',@ARMOR_TYPE,1,@FLAG_CANEQUIP,@HEAD,1);
+INSERT INTO `item_basic` VALUES (4151,0,'flask_of_echo_drops','echo_drops','x',@USABLE_TYPE,12,@FLAG_MYSTERY_BOX | @FLAG_CANUSE | @FLAG_CANTRADENPC,@MEDICINES,200);
+INSERT INTO `item_basic` VALUES (12345,0,'big_helm','big_helm','x',@EQUIPMENT_TYPE,1,@FLAG_CANEQUIP,@HEAD,1);
 INSERT INTO `item_basic` VALUES (13000,0,'not_rare','not_rare','x',@GENERAL_TYPE,1,@FLAG_NO_RARE_CHECK,@NONE,1);
 INSERT INTO `item_basic` VALUES (65535,0,'gil','gil','x',@CURRENCY_TYPE,0,0,@NONE,0);
 """
@@ -82,6 +83,11 @@ spells:
     id:       298
     group:    summoning
     jobs:     {smn: 1}
+
+  inundation:
+    id:       879                   # Capture needed
+    group:    white
+    jobs:     {rdm: 64}
 """
 SPELL_PATCH = """# Spells as they were before an update.
 spells:
@@ -337,7 +343,7 @@ class ServerModuleTests(unittest.TestCase):
                 end
                 return p
             end
-            GetItemByID = function(id) return { getReqLvl = function() return id == 12345 and 99 or 0 end } end
+            GetItemByID = function(id) return { getReqLvl = function() return (id == 12345 or id == 4151) and 99 or 0 end } end
         """)
         self.module = self.lua.execute(_read(SERVER))
         self.spells = tempfile.NamedTemporaryFile("w", suffix=".sql", delete=False, encoding="utf-8")
@@ -489,6 +495,13 @@ class ServerModuleTests(unittest.TestCase):
             said = self.run_cmd(cmd, player=p)
             self.assertTrue(said[0].startswith("xifedit:error|") and why in said[0], (cmd, said[0]))
         self.assertEqual(p.free, 30)
+
+    def test_give_echo_drops(self):
+        """Echo Drops is a medicine: the server's getReqLvl() said 99 for it, but only gear has a level."""
+        p = self.player()
+        said = self.run_cmd("give 4151 3", player=p)
+        self.assertEqual(said[0], "xifedit:done|3 x flask of echo drops put in the inventory.")
+        self.assertEqual(p.bag[4151], 3)
 
     def test_give_to_another_bag(self):
         p = self.player()
@@ -690,6 +703,7 @@ class ServerModuleTests(unittest.TestCase):
         self.assertTrue(said[0].startswith("xifedit:done|Spell Cure learned."), said[0])
         said = self.run_cmd("spell 513", player=p)
         self.assertIn("doesn't exist in this world's era", said[0])
+        self.assertTrue(self.run_cmd("spell 879", player=p)[0].startswith("xifedit:error|"))   # Capture needed
 
     def test_learn_every_spell_the_levels_allow(self):
         p = self.player()
@@ -700,6 +714,12 @@ class ServerModuleTests(unittest.TestCase):
         self.assertIsNone(p.spells[298])                                  # Titan comes from a quest
         self.assertTrue(self.run_cmd("spells main", player=p)[0].startswith("xifedit:done|No new spells: the main job (BLM 37) already knows"))
         self.assertTrue(self.run_cmd("spells PLD", player=p)[0].startswith("xifedit:error|PLD is locked"))
+
+    def test_no_spells_at_all(self):
+        self.module.paths["spells"] = os.path.join(tempfile.gettempdir(), "no-such-world", "data", "spells.yaml")
+        self.module.paths["spellTable"] = os.path.join(tempfile.gettempdir(), "no-such-world", "spell_list.sql")
+        said = self.run_cmd("spells all", player=self.player())
+        self.assertIn("data/spells.yaml", said[0])
 
     def test_skills_to_what_the_jobs_allow(self):
         p = self.player()                                                  # staff: BLM 37 x 3 = 111
@@ -897,6 +917,8 @@ class ServerModuleTests(unittest.TestCase):
         p = self.player()
         self.assertEqual(self.run_cmd("points imperial_standing 5000", player=p)[0], "xifedit:done|Imperial Standing 0 -> 5,000.")
         self.assertEqual(p.currency["imperial_standing"], 5000)
+        self.assertEqual(self.run_cmd("points therion_ichor 1200", player=p)[0], "xifedit:done|Therion Ichor 0 -> 1,200.")
+        self.assertEqual(p.currency["therion_ichor"], 1200)
         self.assertTrue(self.run_cmd("points bayld 5", player=p)[0].startswith("xifedit:error|bayld isn't a point balance"))
         self.assertTrue(self.run_cmd("points zeni_point 10000000", player=p)[0].startswith("xifedit:error|Points go from 0 to 9,999,999"))
         self.assertTrue(self.run_cmd("merits 10", player=p)[0].startswith("xifedit:need|Merit points are earned at level 75"))
@@ -1313,6 +1335,7 @@ class AddonTests(unittest.TestCase):
         drawn = list(lua.globals().drawn.values())
         self.assertIn("Stone II", drawn)
         self.assertNotIn("Venom Shell", drawn)
+        self.assertNotIn("Inundation", drawn)                         # Capture needed
         self.assertIn("WHM 2  RDM 3  SCH 5", drawn)                    # the patch: WHM 2, and no PLD
         lua.execute("frame({ 'Learn##xifedit_sp160' }); frame()")
         self.assertIn("1. Learn Stone II", list(lua.globals().drawn.values()))
