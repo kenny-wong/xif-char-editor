@@ -27,7 +27,7 @@ local COOP_CONFIG = 'modules/custom/lua/coop_config.lua'     -- written by the l
 -- this file's own version line on top of upstream's VERSION: hello and the heartbeat say both. It goes up only when this
 -- file changes (to the editor's version of that day, xifedit/own.py), so an editor update alone asks for no restart.
 -- The add-on's SERVER_NEEDED goes up with it.
-local OWN_VERSION = '0.13.2'
+local OWN_VERSION = '0.15.0'
 local FULL_VERSION = VERSION .. '+' .. OWN_VERSION
 
 local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG',
@@ -796,6 +796,10 @@ local function inMogHouse(player)
 end
 
 -- why an item can't go into a bag (nil = it can)
+-- true while a give for the desktop app runs (liveTick): the server moves its stacks with XifoMoveItem, from any zone,
+-- so the Mog House bags are not refused there (the add-on moves them with the game's own request, in the Mog House only)
+local serverMoves = false
+
 local function bagRefusal(player, bag, item)
     local b = BAGS[bag]
     if b == nil then
@@ -806,7 +810,7 @@ local function bagRefusal(player, bag, item)
         return 'You have no ' .. G(b.name, b.ja) .. ' (it is not open for this character).'
     end
 
-    if b.home and not inMogHouse(player) then
+    if b.home and not inMogHouse(player) and not (serverMoves and type(XifoMoveItem) == 'function') then
         return 'The ' .. G(b.name, b.ja) .. ' can only be reached in your Mog House.'
     end
 
@@ -3803,12 +3807,39 @@ xi.module.registerCommand('xifedit', command)
 -- the server's log folder (a folder only this PC can write to):
 --   log/xifedit-live-in.txt   the app's requests, one per line: <request id> <charid> <en|ja> remove <bag> <slot> <item>
 --                             or ... move <bag> <slot> <item> <to bag> (own 0.9.0)
+--                             or ... give <item> <quantity> <bag> (own 0.15.0: into the inventory, then moved to the
+--                             bag as the add-on does it after "!xifedit give")
 --   log/xifedit-live-out.txt  the answers, added at the end: <request id>|ok|<text>, |error|<text> or |offline|<text>
 -- At every time server tick (2.4 s) the requests are read, the file is deleted, and each request goes through the same
 -- edit and the same refusals as the add-on's "!xifedit remove". Each tick also writes log/xifedit-live.txt,
 -- "<VERSION> <os.time()>", so the app knows this module is loaded and the world is ticking.
 local LIVE = { input = 'log/xifedit-live-in.txt', output = 'log/xifedit-live-out.txt', alive = 'log/xifedit-live.txt' }
-local LIVE_EDITS = { remove = true, move = true }
+local LIVE_EDITS = { remove = true, move = true, give = true }
+
+-- A give to a bag puts the stacks in the inventory and says where they are ("move|<bag>|<item>|<slot>:<qty>,..."); the
+-- add-on moves them after "!xifedit give", and for the desktop app this does, with the same move. Returns the answer.
+local function liveGiveToBag(player, said, plan)
+    local bag, id, list = (plan or ''):match('^move|(%d+)|(%d+)|(.*)$')
+    if bag == nil then
+        return said
+    end
+
+    local moved, why = 0, nil
+    for slot in list:gmatch('(%d+):%d+') do
+        local did, err = edits.move(player, 0, tonumber(slot), tonumber(id), tonumber(bag))
+        if did then
+            moved = moved + 1
+        else
+            why = why or err
+        end
+    end
+
+    if why == nil then
+        return (said:gsub(', on its way to the ', ', then moved to the ', 1))
+    end
+
+    return string.format('%s %d of the stacks moved; the rest stayed in the inventory: %s', said, moved, why)
+end
 
 -- open / remove / find: io.open, os.remove and GetPlayerByID (the tests pass their own)
 local function liveTick(open, remove, find)
@@ -3852,7 +3883,13 @@ local function liveTick(open, remove, find)
             if code then
                 said = why
             else
-                local ok, did, err = pcall(edits[action], player, (table.unpack or unpack)(words, 5))
+                serverMoves = action == 'give'
+                local ok, did, err, extra = pcall(edits[action], player, (table.unpack or unpack)(words, 5))
+                serverMoves = false
+                if ok and did and action == 'give' and extra then
+                    did = liveGiveToBag(player, did, extra[1])
+                end
+
                 if not ok then
                     print('[xifedit] live: ' .. tostring(did))
                     said = 'Something went wrong on the server; nothing more was changed.'

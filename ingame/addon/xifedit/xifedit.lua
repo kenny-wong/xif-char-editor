@@ -21,10 +21,10 @@ local ffi = require('ffi');
 
 -- this file's own version line on top of upstream's addon.version; it goes up only when this file changes (to the
 -- editor's version of that day, xifedit/own.py)
-local OWN_VERSION = '0.14.0';
+local OWN_VERSION = '0.15.0';
 local FULL_VERSION = addon.version .. '+' .. OWN_VERSION;
 -- the server half this add-on needs, or a newer one (its OWN_VERSION)
-local SERVER_NEEDED = addon.version .. '+0.13.2';
+local SERVER_NEEDED = addon.version .. '+0.15.0';
 
 ffi.cdef[[
     const wchar_t* GetCommandLineW(void);

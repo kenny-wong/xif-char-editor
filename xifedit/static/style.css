@@ -161,6 +161,10 @@ html:lang(ja), .langpick [lang="ja"] { font-family: "Segoe UI", system-ui, "Yu G
 .tile button.x { flex: none; padding: 0; width: max(26px, calc(var(--th) * .62)); height: max(26px, calc(var(--th) * .62));
   font-size: max(13px, calc(var(--th) * .3)); border-color: transparent; background: transparent; color: #ffb3b3; visibility: hidden; }
 .tile:hover button.x:not(:disabled) { visibility: visible; border-color: #6b3036; }
+.tile button.more { flex: none; padding: 0; width: max(26px, calc(var(--th) * .62)); height: max(26px, calc(var(--th) * .62));
+  font-size: max(15px, calc(var(--th) * .36)); border-color: transparent; background: transparent; color: var(--accent); visibility: hidden; }
+.tile:hover button.more:not(:disabled), .tile:focus-within button.more:not(:disabled) { visibility: visible; border-color: #4a5677; }
+#modalNum { width: 100%; margin: 0 0 14px; font-size: 16px; }
 .ghead { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; height: var(--th); padding: 0 6px 4px;
   border-bottom: 1px solid #4a5677; color: var(--accent); font-weight: 600; font-size: max(12px, calc(var(--th) * .3));
   cursor: pointer; user-select: none; min-width: 0; }

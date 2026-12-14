@@ -636,6 +636,56 @@ class ServerModuleTests(unittest.TestCase):
         self.assertTrue(str(g.files[live.output]).splitlines()[-1].startswith("8-1|error|"))
         self.assertIsNone(p.deleted)
 
+    def test_live_give_from_the_desktop_app(self):
+        """own 0.15.0: the app's "give" goes through the same give as "!xifedit give"; for a bag, the new stacks are then
+        moved there (the add-on does that after a give in the game, and nothing does it for the app)."""
+        p = self.player()
+        g = self.lua.globals()
+        g.live_player = p
+        self.lua.execute("""
+            files, move_calls = {}, {}
+            function fake_open(path, mode)
+                if mode == 'r' then
+                    if files[path] == nil then return nil end
+                    local text = files[path]
+                    return { read = function() return text end, close = function() end }
+                end
+                if mode == 'w' then files[path] = '' end
+                return { write = function(_, s) files[path] = (files[path] or '') .. s end, close = function() end }
+            end
+            function fake_remove(path) files[path] = nil end
+            function fake_find(id) if id == 21828 then return live_player end return nil end
+            local add = live_player.addItem
+            function live_player:addItem(t)
+                local added = add(self, t)
+                if added then self.stored['0:' .. added:getSlotID()] = { id = t.id, qty = t.quantity } end
+                return added
+            end
+            function XifoMoveItem(charId, from, slot, id, to)
+                move_calls[#move_calls + 1] = string.format('%d:%d>%d', from, slot, to)
+                return { ok = true, slot = 1 }
+            end
+        """)
+        live = self.module.LIVE
+        tick = lambda: self.module.liveTick(g.fake_open, g.fake_remove, g.fake_find)  # noqa: E731
+        g.files[live.input] = "9-1 21828 en give 4112 5 0\n9-2 21828 en give 4112 15 1\n"
+        tick()
+        answers = str(g.files[live.output]).splitlines()
+        self.assertEqual(answers[0], "9-1|ok|5 x potion put in the inventory.")
+        self.assertEqual(answers[1], "9-2|ok|15 x potion put in the inventory, then moved to the Mog Safe.")
+        self.assertEqual(list(g.move_calls.values()), ["0:52>1", "0:53>1"], "both new stacks, not the first give's")
+        self.lua.execute("function XifoMoveItem() return { ok = false, why = 'full' } end")
+        g.files[live.input] = "9-3 21828 en give 4112 2 1\n"
+        tick()
+        self.assertEqual(str(g.files[live.output]).splitlines()[-1],
+                         "9-3|ok|2 x potion put in the inventory, on its way to the Mog Safe. 0 of the stacks moved; the "
+                         "rest stayed in the inventory: The Mog Safe is full.")
+        self.lua.execute("XifoMoveItem = nil")
+        g.files[live.input] = "9-4 21828 en give 4112 2 1\n"
+        tick()
+        self.assertEqual(str(g.files[live.output]).splitlines()[-1],
+                         "9-4|error|The Mog Safe can only be reached in your Mog House.", "no server moves: as in game")
+
     def test_unlock_a_job_as_its_quest_would(self):
         p = self.player()
         said = self.run_cmd("unlock PLD", player=p)                       # the highest job is 37: past 30

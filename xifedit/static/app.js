@@ -91,19 +91,32 @@ async function api(path, body) {
 }
 
 // In-page yes/no (window.confirm is not shown by every browser view: some embedded views answer it "Cancel")
-function ask(text, okLabel = "OK") {
+function ask(text, okLabel = "OK", field = null) {
   return new Promise((resolve) => {
     const m = $("#modal");
     $("#modalText").textContent = text;
     $("#modalYes").textContent = okLabel;
     m.classList.remove("hidden");
     const done = (v) => { m.classList.add("hidden"); document.removeEventListener("keydown", key); resolve(v); };
-    const key = (e) => { if (e.key === "Escape") done(false); };
+    const key = (e) => {
+      if (e.key === "Escape") done(false);
+      else if (e.key === "Enter" && field && e.target === field) { e.preventDefault(); done(true); }
+    };
     $("#modalYes").onclick = () => done(true);
     $("#modalNo").onclick = () => done(false);
     document.addEventListener("keydown", key);
-    $("#modalYes").focus();
+    if (field) { field.focus(); field.select(); } else $("#modalYes").focus();
   });
+}
+// the same with a number box (own 0.15.0): the whole number typed (1 or more), or 0 for Cancel
+async function askNumber(text, value, okLabel = "OK") {
+  const box = $("#modalNum");
+  box.value = value;
+  box.classList.remove("hidden");
+  const ok = await ask(text, okLabel, box);
+  box.classList.add("hidden");
+  const n = Math.floor(Number(box.value));
+  return ok && n >= 1 ? n : 0;
 }
 
 // the queue and the requirements bypassed survive a reload of the page (per character, this browser tab only)
@@ -704,6 +717,7 @@ function bagsHtml(s) {
 Pick items: tick an item's box (or Ctrl+click it), Shift+click for every item between, drag a box over several (starting on a picked item unpicks), or a group's box for the whole group.
 Keyboard: arrows move (Up/Down down the list, Left/Right across), Space picks, Shift+arrow picks while moving, Ctrl+A picks the bag, Esc clears, Delete removes the picked items.
 Hover over an item (or move to it with the arrows) for the game's item window, with what the item is used for. Click the item to keep the window open: its names (NMs, quests, missions, NPCs) open their wiki page in your browser. ×, Esc or a click elsewhere closes it.
+More: + on an item (when you point at it) adds more of it to that bag, at first enough to fill its stack. With the world stopped it waits under Pending changes; while you play it happens in the game at once.
 Stack: a bag with part stacks of the same item shows a Stack button at its top. It merges them, as the game's own Sort does. While you play, the in-game add-on asks the game to do it.
 Auto drop: pick items and press "Auto drop picked", or drag them onto the Auto-drop list tab. From then on the in-game add-on throws every one of them away as soon as it is in the Inventory, the ones there now too. Other bags are left alone. The tab opens the list beside the bag: ✕ on an item takes it off, so it is kept again.
 The time under each item is when the editor first saw it in the bag: the world doesn't record it. "Before tracking": it was there before ${gotText(s.items_since)}.`;
@@ -742,6 +756,33 @@ function stackFrees(bag) {
   }
   return Object.values(parts).reduce((sum, g) => sum + g.n - Math.ceil(g.q / g.size), 0);
 }
+// More of an item (own 0.15.0): the tile's + asks how many (at first, enough to fill its stack). With the world stopped
+// it is a Give under Pending changes, which tops up the stacks in that bag first; while you play it happens in the game at
+// once (the world's server half gives it, moves it to the bag, and the in-game add-on stacks the bag).
+async function addMore(bagId, slot) {
+  const s = S.state, b = bagById(s, bagId), it = b?.items.find((x) => x.slot === slot);
+  if (!it) return;
+  const mode = (s.live || {}).mode;
+  if (!canChangeItems(s)) { banner(esc((s.live || {}).why || "Items can't be added now."), "bad"); return; }
+  const stack = it.stack || 1;
+  const fill = stack > 1 && it.qty < stack ? stack - it.qty : stack;
+  const what = stack > 1 ? `${it.name}? It has ${it.qty} here; a full stack is ${stack}.` : `${it.name}?`;
+  const when = mode === "live" ? "It happens in the game at once." : "It waits under Pending changes until you press Apply.";
+  const n = await askNumber(`Add how many ${what} ${when}`, fill, "Add");
+  if (!n) return;
+  if (mode === "stopped") {
+    enqueue({ op: "add_item", item: it.item, qty: n, container: bagId, label: it.name });
+    banner(esc(`Under Pending changes: give ${n} × ${it.name} → ${b.name}. Press Apply to write it.`), "ok");
+    return;
+  }
+  banner(esc(`Adding ${n} × ${it.name} in the game…`));
+  try {
+    const r = await api("/api/live-give", { charid: S.charid, item: it.item, qty: n, bag: bagId });
+    banner(esc(r.text), r.kind === "ok" ? "ok" : "bad");
+  } catch (e) { banner(esc(e.message), "bad"); }
+  await loadState();
+}
+
 async function stackBags(bags) {
   banner("Stacking…");
   try {
@@ -786,6 +827,7 @@ function bagPane(s, bag, side, sel, two) {
     return `${head}<div class="tile ${rq ? "pending" : ""} ${it.moving ? "moving" : ""} ${sel.has(k) ? "sel" : ""}" data-iid="${it.item}" data-k="${k}" tabindex="${k === focus ? 0 : -1}">
       <input type="checkbox" data-isel="${k}" tabindex="-1" ${sel.has(k) ? "checked" : ""} ${rq || it.moving ? "disabled" : ""} aria-label="pick">
       ${iconImg(it.item)}<span class="tname"><span class="tline">${esc(it.name)}${it.qty > 1 ? `<b class="qty"> ×${it.qty}</b>` : ""}${it.equipped ? `<span class="tag main">E</span>` : ""}</span><span class="tsub">${dropped.has(it.item) ? `<span class="tag drop" title="On the auto-drop list">auto drop</span>` : ""}${esc(sub)}</span></span>
+      ${it.rare ? "" : `<button class="more" data-more="${bag.id}:${it.slot}" tabindex="-1" ${rq || it.moving ? "disabled" : ""} title="Add more of this item to this bag">+</button>`}
       <button class="x" data-rm="${bag.id}:${it.slot}" tabindex="-1" data-label="${esc(it.name)}" ${rq || it.moving ? "disabled" : ""} title="Remove this item">✕</button></div>`;
   }).join("");
   const frees = stackFrees(bag);
@@ -1011,6 +1053,10 @@ function bindBags(p) {
     if ((S.ui.bagSort || "slot") === k) S.ui.bagDir = -(S.ui.bagDir ?? first);
     else { S.ui.bagSort = k; S.ui.bagDir = first; }
     render();
+  });
+  p.querySelectorAll("[data-more]").forEach((b) => b.onclick = () => {
+    const [bag, slot] = b.dataset.more.split(":").map(Number);
+    addMore(bag, slot);
   });
   p.querySelectorAll("[data-stack]").forEach((b) => b.onclick = () => { b.disabled = true; stackBags([Number(b.dataset.stack)]); });
   p.querySelectorAll("[data-bagall]").forEach((box) => box.onchange = () => {

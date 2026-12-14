@@ -137,6 +137,51 @@ class StoppedWorldTests(unittest.TestCase):
         self.assertIn("nothing to stack", again[0]["text"])
 
 
+class LiveGiveTests(unittest.TestCase):
+    """Service.live_give (own 0.15.0) with the world and the add-on stood in for."""
+
+    def service(self, version="2.0.10+0.15.0", addon="2.0.10+0.15.0", taken=True, answer=("ok", "5 x {it:4112|potion} put in the inventory.")):
+        import sqlite3
+        import threading
+        from xifedit import service as svcmod
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.executescript("CREATE TABLE item_basic (itemid INT, stackSize INT); INSERT INTO item_basic VALUES (4112, 12), (16535, 1);")
+        svc = object.__new__(svcmod.Service)
+        svc.lock = threading.RLock()
+        svc._conn = lambda: type("C", (), {"cursor": conn.cursor, "rollback": conn.rollback, "close": lambda self: None})()
+        svc.live_state = lambda c, cid: {"mode": "live", "version": version}
+        sent, asked = [], []
+        svc.live = type("L", (), {"send": lambda self, cid, lang, reqs: sent.extend(reqs) or [answer for _ in reqs]})()
+        svc.addon = type("A", (), {"status": lambda self: {"installed": {"addon": addon}}})()
+        svc.stacking = type("S", (), {"ask": lambda self, cid, bags: asked.append(bags) or taken})()
+        svc.sleep_for_world = lambda s: None
+        return svc, sent, asked
+
+    def test_gives_then_stacks_the_bag(self):
+        svc, sent, asked = self.service()
+        r = svc.live_give(ME, 4112, 5, 1)
+        self.assertEqual(sent, [("give", [4112, 5, 1])])
+        self.assertEqual(asked, [[1]])
+        self.assertEqual((r["kind"], r["stacked"]), ("ok", True))
+        self.assertTrue(r["text"].startswith("5 x "), r["text"])
+        self.assertTrue(r["text"].endswith("Stacked the Mog Safe."), r["text"])
+
+    def test_no_stacking_for_gear_or_an_older_addon(self):
+        svc, _sent, asked = self.service()
+        self.assertFalse(svc.live_give(ME, 16535, 1, 1)["stacked"])
+        svc, _sent, asked2 = self.service(addon="2.0.10+0.13.2")
+        self.assertFalse(svc.live_give(ME, 4112, 5, 1)["stacked"])
+        self.assertEqual(asked + asked2, [])
+
+    def test_an_older_world_half_is_refused(self):
+        from xifedit.db import EditorError
+        svc, sent, _asked = self.service(version="2.0.10+0.13.2")
+        with self.assertRaises(EditorError) as e:
+            svc.live_give(ME, 4112, 5, 1)
+        self.assertIn("Restart map server", str(e.exception))
+        self.assertEqual(sent, [])
+
+
 @unittest.skipIf(test_ingame.lupa is None, "lupa is not installed")
 class AddonTests(unittest.TestCase):
     """What the add-on sends (request 0x03A) for the desktop app's request file."""

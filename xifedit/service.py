@@ -267,6 +267,48 @@ class Service:
              "text": late if kind == "timeout" else live.detokenize(text, R.item_name)}
             for (b, s, it), (kind, text) in zip(picked, answers)]}
 
+    def live_give(self, charid, item, qty, bag):
+        """Gives a logged-in character more of an item at once (the Bags tab's + while playing), through the world's
+        server half (own 0.15.0): the game's own checks, into the inventory, then moved to the bag. The new stack then
+        merges with the ones there through the in-game add-on's Stack, when it is loaded. No backup: nothing is taken
+        away. Returns {"kind", "text", "stacked"}."""
+        item, qty, bag = int(item), int(qty), int(bag)
+        if bag not in R.CONTAINERS:
+            raise EditorError("Pick one of the character's bags.")
+        if qty < 1:
+            raise EditorError("Give at least one.")
+        with self.lock:
+            conn = self._conn()
+            try:
+                state = self.live_state(conn, charid)
+                if state["mode"] == "stopped":
+                    raise EditorError("The world is stopped: the item goes under Pending changes; press Apply.")
+                if state["mode"] != "live":
+                    raise EditorError(state.get("why") or "")
+                if own.own_part(state.get("version")) < (0, 15, 0):
+                    raise EditorError(f"The world runs the in-game editor's server half {state.get('version')}, which can't "
+                                      "give items for the desktop app: that needs own version 0.15.0 or later. Press Restart "
+                                      "map server on the bar at the top (between games), or STOP and PLAY.")
+                cur = conn.cursor()
+                cur.execute("SELECT stackSize FROM item_basic WHERE itemid = ?", (item,))
+                row = cur.fetchone()
+                conn.rollback()
+            finally:
+                conn.close()
+            [(kind, text)] = self.live.send(charid, i18n.lang(), [("give", [item, qty, bag])])
+        if kind == "timeout":
+            return {"kind": kind, "stacked": False,
+                    "text": "No answer from the world yet: it may still happen. Look again in a moment."}
+        text = live.detokenize(text, R.item_name)
+        stacked = False
+        if kind == "ok" and row and int(row[0] or 1) > 1:
+            st = self.addon.status()
+            if own.own_part(st["installed"]["addon"]) >= stacking.SINCE and self.stacking.ask(charid, [bag]):
+                self.sleep_for_world(stacking.SEND_EVERY + 1.0)
+                stacked = True
+                text += f" Stacked the {R.container_name(bag)}."
+        return {"kind": kind, "text": text, "stacked": stacked}
+
     def stack_bags(self, charid, bags):
         """Merges the part stacks of the same item in these bags, as the game's own Sort does (stacking.py): with the
         world stopped, straight into the database; while the character plays, the in-game add-on sends the game's
