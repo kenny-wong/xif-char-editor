@@ -846,10 +846,10 @@ async function addAutoDrop(picks) {
   if (!fresh.size) { banner(esc(worn.size ? wornText.trim() : "Already on the auto-drop list."), worn.size ? "bad" : ""); return; }
   const all = [...fresh.values()], names = all.slice(0, 6).join(", ") + (all.length > 6 ? ` and ${all.length - 6} more` : "");
   const elsewhere = picks.some((p) => p.bag !== 0 && fresh.has(p.item)) ? " Those in other bags stay there until you remove them or move them to the Inventory." : "";
-  if (!await ask(`Auto drop ${names}? Every one that is in the Inventory, now or later, is thrown away while you play. The Recycle Bin keeps only the last 10 things thrown away.${elsewhere}${wornText}`, "Auto drop")) return;
+  // (own 0.13.4) added at once, no yes/no: the list opens beside the bag, where ✕ takes a wrong pick off again
   S.ui.isel = [];
   S.ui.adPane = true;
-  await changeAutoDrop({ add: [...fresh.keys()] }, `On the auto-drop list: ${names}.`);
+  await changeAutoDrop({ add: [...fresh.keys()] }, `On the auto-drop list: ${names}.${elsewhere}${wornText}`);
 }
 
 // Moving (own 0.9.0): at once, with the world stopped (straight into the database) or while playing (in the game, through
