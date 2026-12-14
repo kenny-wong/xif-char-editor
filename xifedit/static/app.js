@@ -775,9 +775,14 @@ async function addMore(bagId, slot) {
     banner(esc(`Under Pending changes: give ${n} × ${it.name} → ${b.name}. Press Apply to write it.`), "ok");
     return;
   }
-  banner(esc(`Adding ${n} × ${it.name} in the game…`));
+  await giveNow(it.item, n, bagId, it.name);
+}
+// While you play (own 0.15.0): gives at once in the game, through the world's server half, as removals and moves are done
+// (the Bags tab's + and the Items & Gil tab's Add).
+async function giveNow(item, qty, bagId, name) {
+  banner(esc(`Adding ${qty} × ${name} in the game…`));
   try {
-    const r = await api("/api/live-give", { charid: S.charid, item: it.item, qty: n, bag: bagId });
+    const r = await api("/api/live-give", { charid: S.charid, item, qty, bag: bagId });
     banner(esc(r.text), r.kind === "ok" ? "ok" : "bad");
   } catch (e) { banner(esc(e.message), "bad"); }
   await loadState();
@@ -1955,7 +1960,8 @@ const TABS = {
           <label>Qty <input id="itemQty" type="number" min="1" value="${ui.itemQty || 1}"></label>
           <label>to <select id="itemBag">${s.bags.map((b) => `<option value="${b.id}" ${b.id === (ui.itemBag ?? 0) ? "selected" : ""}>${esc(b.name)} (${b.size - b.used} free)</option>`).join("")}
             <option value="delivery" ${ui.itemBag === "delivery" ? "selected" : ""}>Delivery box (as mail)</option></select></label>
-          ${ui.itemBag === "delivery" ? `<label>from <input id="itemSender" maxlength="15" style="width:120px" value="${esc(ui.sender || "Moogle")}"></label>` : ""}</div>
+          ${ui.itemBag === "delivery" ? `<label>from <input id="itemSender" maxlength="15" style="width:120px" value="${esc(ui.sender || "Moogle")}"></label>` : ""}
+          ${ui.itemBag !== "delivery" && (s.live || {}).mode === "live" ? `<span class="pill ok" title="You are playing: Add puts the item in the game at once, with the game's own checks (no Pending changes, no Apply).">Playing: Add gives at once</span>` : ""}</div>
           <div class="row">
             <label>Job <select id="ibJob"><option value="0">Any</option>${c.jobs.map((j) => `<option value="${j.id}" ${f.job === j.id ? "selected" : ""}>${esc(j.short || j.abbr)}</option>`).join("")}</select></label>
             <label>Up to level <input id="ibLvl" type="number" min="0" max="99" value="${f.max_level}"></label>
@@ -2032,6 +2038,7 @@ const TABS = {
       p.querySelectorAll("[data-add]").forEach((b) => b.onclick = () => {
         const qty = b.dataset.rare === "1" ? 1 : (S.ui.itemQty || 1);
         if (S.ui.itemBag === "delivery") enqueue({ op: "delivery_send", item: +b.dataset.add, qty, sender: S.ui.sender || "Moogle", label: b.dataset.label });
+        else if ((S.state.live || {}).mode === "live") giveNow(+b.dataset.add, qty, S.ui.itemBag ?? 0, b.dataset.label);
         else enqueue({ op: "add_item", item: +b.dataset.add, qty, container: S.ui.itemBag ?? 0, label: b.dataset.label });
       });
       bindItemTips(p);
