@@ -704,6 +704,7 @@ function bagsHtml(s) {
 Pick items: tick an item's box (or Ctrl+click it), Shift+click for every item between, drag a box over several (starting on a picked item unpicks), or a group's box for the whole group.
 Keyboard: arrows move (Up/Down down the list, Left/Right across), Space picks, Shift+arrow picks while moving, Ctrl+A picks the bag, Esc clears, Delete removes the picked items.
 Hover over an item (or move to it with the arrows) for the game's item window, with what the item is used for. Click the item to keep the window open: its names (NMs, quests, missions, NPCs) open their wiki page in your browser. ×, Esc or a click elsewhere closes it.
+Stack: a bag with part stacks of the same item shows a Stack button at its top. It merges them, as the game's own Sort does. While you play, the in-game add-on asks the game to do it.
 Auto drop: pick items and press "Auto drop picked", or drag them onto the Auto-drop list tab. From then on the in-game add-on throws every one of them away as soon as it is in the Inventory, the ones there now too. Other bags are left alone. The tab opens the list beside the bag: ✕ on an item takes it off, so it is kept again.
 The time under each item is when the editor first saw it in the bag: the world doesn't record it. "Before tracking": it was there before ${gotText(s.items_since)}.`;
   const moveTo = s.bags.map((b) => `<option value="${b.id}">${esc(b.name)} (${b.size - b.used} free)</option>`).join("");
@@ -728,6 +729,26 @@ The time under each item is when the editor first saw it in the bag: the world d
 function paneTabs(s, shown) {
   const tab = (id, name, title) => `<button data-pane2="${id}" data-drop="${id}" class="${id === shown ? "on" : ""}" title="${esc(title)}">${esc(name)}</button>`;
   return `<div class="panetabs">${s.bags.map((b) => tab(b.id, b.name, `${b.items.length}/${b.size}`)).join("")}${tab("auto", "Auto-drop list", "Items thrown away automatically (drag items here to add them)")}</div>`;
+}
+
+// Stacking (own 0.14.0): how many slots the bag's Stack button frees. Part stacks of the same item (not worn) merge, as
+// the game's own Sort does: n part stacks holding q in all become ceil(q / stack size).
+function stackFrees(bag) {
+  const parts = {};
+  for (const it of bag.items) {
+    if (it.equipped || it.moving || !(it.stack > 1) || it.qty >= it.stack) continue;
+    const g = (parts[it.item] ||= { n: 0, q: 0, size: it.stack });
+    g.n++; g.q += it.qty;
+  }
+  return Object.values(parts).reduce((sum, g) => sum + g.n - Math.ceil(g.q / g.size), 0);
+}
+async function stackBags(bags) {
+  banner("Stacking…");
+  try {
+    const r = await api("/api/stack", { charid: S.charid, bags });
+    banner(r.results.map((x) => esc(x.text)).join("<br>"), "ok");
+  } catch (e) { banner(esc(e.message), "bad"); }
+  await loadState();
 }
 
 // One bag: its header (which bag, how full, a box for all of it) and its tiles. The whole pane takes items dropped on it.
@@ -767,11 +788,13 @@ function bagPane(s, bag, side, sel, two) {
       ${iconImg(it.item)}<span class="tname"><span class="tline">${esc(it.name)}${it.qty > 1 ? `<b class="qty"> ×${it.qty}</b>` : ""}${it.equipped ? `<span class="tag main">E</span>` : ""}</span><span class="tsub">${dropped.has(it.item) ? `<span class="tag drop" title="On the auto-drop list">auto drop</span>` : ""}${esc(sub)}</span></span>
       <button class="x" data-rm="${bag.id}:${it.slot}" tabindex="-1" data-label="${esc(it.name)}" ${rq || it.moving ? "disabled" : ""} title="Remove this item">✕</button></div>`;
   }).join("");
+  const frees = stackFrees(bag);
   const which = two && side === 1
     ? paneTabs(s, bag.id)
     : `<b>${esc(bag.name)}</b>`;
   return `<section class="bagpane" data-drop="${bag.id}">
       <div class="panehead">${which}<span class="muted small">${bag.items.length}/${bag.size}</span><span class="grow"></span>
+        ${frees ? `<button class="small" data-stack="${bag.id}" title="Merge the part stacks of the same item, as the game's own Sort does (${frees} slot${frees === 1 ? "" : "s"} freed). While you play, the in-game add-on asks the game to do it.">Stack <span class="muted">frees ${frees}</span></button>` : ""}
         ${items.length ? `<label class="pickall small"><input type="checkbox" data-bagall="${bag.id}" ${allOn ? "checked" : ""} ${free.length ? "" : "disabled"}> All</label>` : ""}</div>
       ${items.length ? `<div class="tiles" data-bag="${bag.id}">${tiles}</div>`
     : `<p class="muted empty">This bag is empty.${two ? " Drag items here." : ""}</p>`}
@@ -989,6 +1012,7 @@ function bindBags(p) {
     else { S.ui.bagSort = k; S.ui.bagDir = first; }
     render();
   });
+  p.querySelectorAll("[data-stack]").forEach((b) => b.onclick = () => { b.disabled = true; stackBags([Number(b.dataset.stack)]); });
   p.querySelectorAll("[data-bagall]").forEach((box) => box.onchange = () => {
     const rows = [...p.querySelectorAll(`.tiles[data-bag="${box.dataset.bagall}"] .tile`)];
     pickRun(rows.filter(usable).map((r) => r.dataset.k), box.checked);

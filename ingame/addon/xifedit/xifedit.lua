@@ -21,7 +21,7 @@ local ffi = require('ffi');
 
 -- this file's own version line on top of upstream's addon.version; it goes up only when this file changes (to the
 -- editor's version of that day, xifedit/own.py)
-local OWN_VERSION = '0.13.2';
+local OWN_VERSION = '0.14.0';
 local FULL_VERSION = addon.version .. '+' .. OWN_VERSION;
 -- the server half this add-on needs, or a newer one (its OWN_VERSION)
 local SERVER_NEEDED = addon.version .. '+0.13.2';
@@ -584,6 +584,94 @@ function AUTO.tick()
                 at.tries, at.due, sent = at.tries + 1, now + AUTO.RETRY, true;
                 AUTO.send(slot, qty);
             end
+        end
+    end
+end
+
+-------------------------------------------------------------------------------- stacking (own 0.14.0)
+-- The game's own Sort request (0x03A) for one bag: the server merges the part stacks of the same item in it. The Bags
+-- tab here has a Stack button; the desktop app's Bags tab asks through stack-<charid>.txt in this add-on's settings
+-- folder ("<bag> <bag> ...", xifedit/stacking.py), which is read and deleted twice a second. The server ignores a second
+-- Sort of a bag within a second and logs out whoever keeps trying, so a bag is never sent twice within 2 seconds.
+local STACK = { queue = {}, last = {}, sizes = {}, nextAt = 0, EVERY = 0.5, GAP = 2 };
+
+-- the request: [bag 4]
+function STACK.send(bag)
+    if not S.isLocal then return false; end
+    local b = { 0x3A, 0x04, 0, 0, bag, 0, 0, 0 };
+    local okM, pm = pcall(function() return AshitaCore:GetPacketManager(); end);
+    if not okM or pm == nil then return false; end
+    return pcall(pm.AddOutgoingPacket, pm, 0x3A, b);
+end
+
+-- waiting to be sent, or sent in the last 2 seconds
+function STACK.waiting(bag)
+    for _, b in ipairs(STACK.queue) do
+        if b == bag then return true; end
+    end
+    return STACK.last[bag] ~= nil and os.clock() - STACK.last[bag] < STACK.GAP;
+end
+
+function STACK.ask(bag)
+    for _, b in ipairs(STACK.queue) do
+        if b == bag then return; end
+    end
+    STACK.queue[#STACK.queue + 1] = bag;
+end
+
+function STACK.size(id)
+    if STACK.sizes[id] == nil then
+        local ok, n = pcall(function() return AshitaCore:GetResourceManager():GetItemById(id).StackSize; end);
+        STACK.sizes[id] = ok and tonumber(n) or 1;
+    end
+    return STACK.sizes[id];
+end
+
+-- the slots Stack would free in a bag (readBag's): n part stacks of an item holding q in all become ceil(q / stack size)
+function STACK.frees(b)
+    local parts, sum = {}, 0;
+    for _, it in ipairs(b.items) do
+        local size = STACK.size(it.id);
+        if not it.equipped and size > 1 and it.count < size then
+            local g = parts[it.id] or { n = 0, q = 0, size = size };
+            parts[it.id] = g;
+            g.n, g.q = g.n + 1, g.q + it.count;
+        end
+    end
+    for _, g in pairs(parts) do
+        sum = sum + g.n - math.ceil(g.q / g.size);
+    end
+    return sum;
+end
+
+-- Every frame, at work twice a second: takes the desktop app's request, then sends at most one bag.
+function STACK.tick()
+    local now = os.clock();
+    if not S.isLocal or now < STACK.nextAt then return; end
+    STACK.nextAt = now + STACK.EVERY;
+    local me = AUTO.character();
+    if me == nil then return; end
+    local ok, base = pcall(function() return AshitaCore:GetInstallPath(); end);
+    if ok and type(base) == 'string' and base ~= '' then
+        if not base:match('[/\\]$') then base = base .. '\\'; end
+        local path = base .. 'config\\addons\\xifedit\\stack-' .. me .. '.txt';
+        local f = io.open(path, 'r');
+        if f then
+            local text = f:read('*a') or '';
+            f:close();
+            os.remove(path);
+            for n in text:gmatch('%d+') do
+                n = tonumber(n);
+                if BAG_NAMES[n] and n ~= MAIL then STACK.ask(n); end
+            end
+        end
+    end
+    for i, bag in ipairs(STACK.queue) do
+        if STACK.last[bag] == nil or now - STACK.last[bag] >= STACK.GAP then
+            table.remove(STACK.queue, i);
+            STACK.last[bag] = now;
+            STACK.send(bag);
+            return;
         end
     end
 end
@@ -1857,7 +1945,8 @@ end
 local function bagsTab()
     heading('Bags');
     wrapped('What the game on this PC shows in each of your bags. Remove takes an item away for good (equipped items ' ..
-        'have to come off first). The Mog Safe, Storage and Mog Locker change only in your Mog House.', C.muted);
+        'have to come off first). Stack merges part stacks of the same item, as the game\'s Sort does. The Mog Safe, ' ..
+        'Storage and Mog Locker change only in your Mog House.', C.muted);
     imgui.Spacing();
     card('##xifedit_mailcard', 3, function()
         flowStart();
@@ -1889,6 +1978,17 @@ local function bagsTab()
             end
             if open then
                 if #b.items == 0 then txt('   empty', C.muted); end
+                local frees = STACK.frees(b);
+                if frees > 0 or STACK.waiting(bag) then
+                    local id = '##xifedit_stack' .. bag;
+                    if STACK.waiting(bag) then
+                        disabledButton('Stacking...' .. id);
+                    elseif button(string.format('Stack (frees %d)', frees) .. id) then
+                        STACK.ask(bag);
+                    end
+                    same();
+                    txt("merges part stacks of the same item, as the game's Sort does", C.muted);
+                end
                 local removeL = 'Remove';
                 for _, it in ipairs(b.items) do
                     local x0, w = cursorX(), avail();
@@ -3732,6 +3832,7 @@ ashita.events.register('d3d_present', 'xifedit_present', function ()
         end
     end
     AUTO.tick();
+    STACK.tick();
     -- a question that never got an answer frees the window after a while
     if S.busy and S.sentAt and os.clock() - S.sentAt > 12 then
         S.busy, S.applying, S.status, S.qAsk = false, false, 'No answer', nil;

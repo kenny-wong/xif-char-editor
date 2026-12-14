@@ -6,7 +6,8 @@ import struct
 import threading
 import time
 
-from . import appsettings, autodrop, clientnames, i18n, ingame, itemart, itemtimes, itemuses, live, own, restarts
+from . import (appsettings, autodrop, clientnames, i18n, ingame, itemart, itemtimes, itemuses, live, own, restarts,
+               stacking)
 from . import gamedata as G
 from . import rules as R
 from .character import (Catalog, Character, Editor, EditError, EQUIP_SLOTS_JA, face_label, item_type, jobs_text,
@@ -50,6 +51,7 @@ class Service:
         self.uses = itemuses.ItemUses(self.rules.server_dir, self.rules)  # what each item is for (its scripts)
         self.times = itemtimes.ItemTimes(itemtimes.path_for(kit))         # when items came into the bags
         self.autodrop = autodrop.AutoDrop(self.addon.ashita)              # items the in-game add-on throws away
+        self.stacking = stacking.Requests(self.addon.ashita)              # bags the in-game add-on stacks
         self._tracking = None
         self._watching = None
         self.restart_hook = None              # set by server.main: starts the editor again on its files on disk
@@ -265,6 +267,42 @@ class Service:
              "text": late if kind == "timeout" else live.detokenize(text, R.item_name)}
             for (b, s, it), (kind, text) in zip(picked, answers)]}
 
+    def stack_bags(self, charid, bags):
+        """Merges the part stacks of the same item in these bags, as the game's own Sort does (stacking.py): with the
+        world stopped, straight into the database; while the character plays, the in-game add-on sends the game's
+        request and the world merges them. No backup and no question: nothing is taken away.
+        Returns {"live": bool, "results": [{bag, kind, merged, text}]} (merged: stacks emptied; None while playing)."""
+        bags = [b for b in dict.fromkeys(int(b) for b in bags or ()) if b in R.CONTAINERS]
+        if not bags:
+            raise EditorError("Pick a bag to stack.")
+        with self.lock:
+            conn = self._conn()
+            try:
+                if not map_server_running():
+                    return {"live": False, "results": self._stack_stopped(conn, int(charid), bags)}
+                cur = conn.cursor()
+                cur.execute("SELECT 1 FROM accounts_sessions WHERE charid = ?", (int(charid),))
+                online = cur.fetchone() is not None
+                conn.rollback()
+            finally:
+                conn.close()
+        if not online:
+            raise EditorError("The world is running and this character isn't logged in. Log in with it to stack its bags "
+                              "at once, or STOP the world.")
+        if own.own_part(self.addon.status()["installed"]["addon"]) < stacking.SINCE:
+            raise EditorError("While you play, the in-game add-on does the stacking, and the game has none or an older one: "
+                              "install or update it on the In-game add-on tab, then type /addon reload xifedit in the game.")
+        if not self.stacking.ask(charid, bags):
+            raise EditorError("The in-game add-on didn't take the request: is it loaded (/addon load xifedit) and is this "
+                              "character in the game? Or STOP the world and stack here.")
+        self.sleep_for_world(stacking.SEND_EVERY * len(bags) + 1.0)        # (it sends one bag per look; then the world)
+        return {"live": True, "results": [{"bag": b, "kind": "ok", "merged": None,
+                                           "text": f"Stacked the {R.container_name(b)} in the game."} for b in bags]}
+
+    @staticmethod
+    def sleep_for_world(seconds):
+        time.sleep(seconds)
+
     # -- the auto-drop list (autodrop.py): the in-game add-on throws its items away as they come into the Inventory --
     def _autodrop_state(self, conn, charid):
         """{"on", "items": [{item, name}], "why"}; why: what keeps the add-on from dropping anything, or None."""
@@ -317,6 +355,42 @@ class Service:
                 cur.execute(*move_sql(charid, b, s, to, new_slot))
                 results.append({"bag": b, "slot": s, "item": it, "kind": "ok", "to_slot": new_slot,
                                 "text": f"Moved to the {R.container_name(to)}."})
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        return results
+
+    def _stack_stopped(self, conn, charid, bags):
+        blockers = write_blockers(conn, charid)
+        if blockers:
+            raise EditorError(" ".join(blockers))
+        c = Character.load(conn, charid)
+        cur = conn.cursor()
+        marks = ",".join("?" * len(bags))
+        cur.execute(f"SELECT location, slot, signature, bazaar FROM char_inventory WHERE charid = ? AND location IN ({marks})",
+                    (c.charid, *bags))
+        sign = {(int(loc), int(slot)): (str(sig or ""), int(bz or 0)) for loc, slot, sig, bz in cur.fetchall()}
+        ids = sorted({r["item"] for (loc, _s), r in c.items.items() if loc in bags})
+        sizes = {}
+        if ids:
+            cur.execute(f"SELECT itemid, stackSize FROM item_basic WHERE itemid IN ({','.join('?' * len(ids))})", ids)
+            sizes = {int(i): max(1, int(n or 1)) for i, n in cur.fetchall()}
+        worn = set(c.equip.values())
+        results = []
+        try:
+            for bag in bags:
+                items = {s: (r["item"], r["qty"], (sign.get((loc, s), ("", 0))[0], r["extra"] or b""))
+                         for (loc, s), r in c.items.items() if loc == bag}
+                keep = {s for s in items if (bag, s) in worn or sign.get((bag, s), ("", 0))[1] > 0}
+                changes = stacking.plan(items, lambda i: sizes.get(i, 1), keep)
+                for sql in stacking.plan_sql(c.charid, bag, changes):
+                    cur.execute(*sql)
+                merged = sum(1 for q in changes.values() if q == 0)
+                results.append({"bag": bag, "kind": "ok", "merged": merged,
+                                "text": f"The {R.container_name(bag)}: " + (
+                                    f"{merged} stack{'s' if merged != 1 else ''} merged into others." if merged
+                                    else "stacks topped up." if changes else "nothing to stack.")})
             conn.commit()
         except Exception:
             conn.rollback()
@@ -706,6 +780,7 @@ class Service:
                 type_key, type_label = item_type(it["cat"]) if it else ("99", "")
                 eslot = worn.get((loc, s))
                 return {"slot": s, "item": r["item"], "name": names.get(r["item"], str(r["item"])), "qty": r["qty"],
+                        "stack": it["stack"] if it else 1,
                         "equipped": eslot is not None, "got": got.get((loc, s)),
                         "worn": None if eslot is None else (i18n.game(R.EQUIP_SLOTS[eslot], EQUIP_SLOTS_JA[eslot])
                                                             if 0 <= eslot < len(R.EQUIP_SLOTS) else str(eslot)),

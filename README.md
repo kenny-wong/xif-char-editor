@@ -69,7 +69,10 @@ To undo, restore a backup from the **Backups** tab, or from the launcher's Co-op
 
 ## Kenny Wong's changes
 
-This copy is NaturalGhast's editor plus Kenny Wong's own changes, shown as **v2.0.9 by NaturalGhast + v0.13.5 by Kenny Wong** (on the page, in the window title and in the in-game window). Upstream's version stays as upstream writes it; the own changes count on their own line, 0.x.y, kept in `xifedit/own.py`. The server module and the add-on have a version each (`OWN_VERSION` in their file), which goes up only when that file changes. They were numbered 2.1.0 to 2.10.0 before, so 2.N.x then is 0.N.x now. Upstream's releases come in by merging them with git: the update bar never installs upstream's download over this copy.
+This copy is NaturalGhast's editor plus Kenny Wong's own changes, shown as **v2.0.10 by NaturalGhast + v0.14.0 by Kenny Wong** (on the page, in the window title and in the in-game window). Upstream's version stays as upstream writes it; the own changes count on their own line, 0.x.y, kept in `xifedit/own.py`. The server module and the add-on have a version each (`OWN_VERSION` in their file), which goes up only when that file changes. They were numbered 2.1.0 to 2.10.0 before, so 2.N.x then is 0.N.x now. Upstream's releases come in by merging them with git: the update bar never installs upstream's download over this copy.
+
+**v0.14.0**
+- **Stack a bag.** A bag with part stacks of the same item shows a **Stack** button at its top, with how many slots it frees. It merges them as the game's own Sort does: each part stack, from the first slot on, fills up from the ones after it. Worn items, items in the bazaar and signed stacks are left alone. With the world stopped it is written at once (no Apply, no backup: nothing is taken away). While you play, the in-game add-on (own 0.14.0) sends the game's own Sort request for that bag, so the world does the merging, from anywhere; the add-on's Bags tab has the same button. The world ignores a second Sort of a bag within a second, so the add-on never sends one bag twice within 2 seconds.
 
 **v0.13.5**
 - **Auto drop asks no more.** "Auto drop picked" and dragging items onto the Auto-drop list add them at once, without a yes/no window. The list opens beside the bag, where ✕ takes an item off again.
@@ -178,7 +181,7 @@ The in-game add-on works the same way: see [its README](ingame/README.md#japanes
 | Missions | How far the nation's story, Rise of the Zilart and Treasures of Aht Urhgan are done, with the nation rank, titles and key items they give. |
 | Merits | Merit upgrades and unspent merit points. |
 | Items & Points | Give items to any bag from an item browser: the auction house's categories (gear it doesn't sell is filed by its weapon skill or slot), search by name, filters for job, level, Rare, Ex and what can be given, sorted by name or level. Set gil. The delivery box: see what waits there, take things out, or send items and gil by mail. Conquest points, Imperial Standing, assault points, Zeni and guild points. |
-| Bags | Two bags side by side (or one), every item on one screen, with its game icon and item window; sorted by bag order, name, time got, type, level or quantity. Drag items between bags to move them, at once. Remove items one by one or several at once: queued while the world is stopped, at once in the game while you play. Items on the auto-drop list are thrown away by themselves. |
+| Bags | Two bags side by side (or one), every item on one screen, with its game icon and item window; sorted by bag order, name, time got, type, level or quantity. Drag items between bags to move them, at once. **Stack** merges a bag's part stacks, as the game's Sort does. Remove items one by one or several at once: queued while the world is stopped, at once in the game while you play. Items on the auto-drop list are thrown away by themselves. |
 | Fame | San d'Oria, Bastok, Windurst and Norg fame levels. |
 | Quests | Any quest of the world's era: not started, in progress or complete. |
 | Key Items, Titles | Give or take key items, sorted into categories (maps, claim slips, each mission and quest line…). Earn titles and choose the one shown. |
@@ -342,6 +345,7 @@ The in-game editor's tests need no database: they run its Lua files in LuaJIT th
 - `xifedit\own.py`: this copy's own version line (0.x.y by Kenny Wong) on top of upstream's `__version__`, and the comparison of the two Lua halves' versions with the ones the editor needs.
 - `xifedit\restarts.py`: the Restart editor / Restart map server bar (asks the launcher through its `logs` folder).
 - `xifedit\live.py`: removals and moves while the world runs, handed to the in-game editor's server half through files in the server's `log` folder.
+- `xifedit\stacking.py`: the Stack button: the merge as the game's Sort does it (world stopped), and the request file the in-game add-on takes while you play (`Ashita\config\addons\xifedit\stack-<charid>.txt`).
 - `xifedit\autodrop.py`: each character's auto-drop list, kept in the in-game add-on's settings folder (`Ashita\config\addons\xifedit\autodrop.txt`), where the add-on reads it.
 - `xifedit\itemart.py`: item icons and the item window's text, read from the client's item files.
 - `xifedit\itemtimes.py`: when items came into the bags, noted while the editor runs (`%LOCALAPPDATA%\XIForeverCharEditor\item-times-<world>.json`).
